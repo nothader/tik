@@ -307,7 +307,7 @@ function median(a) {
 // Machine-readable verdict for bots and agents.
 export function verdictJson(m) {
   return {
-    schema: 'trench-replay.verdict/v1',
+    schema: 'jeets.bid/verdict/v1',
     network: 'solana',
     token: { address: m.meta.address, symbol: m.meta.symbol, name: m.meta.name },
     pool: m.meta.pool || null,
@@ -330,7 +330,7 @@ export function verdictJson(m) {
     },
     moments: m.events.map((e) => ({ at: new Date(e.t).toISOString(), kind: e.kind, text: e.text })),
     labels_note: 'Wallet labels describe trading behaviour only (e.g. earliest wallet, same-block buyers). They do not identify token creators.',
-    source: m.meta.simulated ? 'simulated demo data' : 'CoinGecko API (onchain / GeckoTerminal)',
+    source: 'CoinGecko API (onchain / GeckoTerminal)',
     generated_at: new Date().toISOString(),
   };
 }

@@ -1,4 +1,4 @@
-// Trench Replay edge proxy (Cloudflare Worker).
+// jeets.bid edge proxy (Cloudflare Worker).
 //
 // The CoinGecko API key lives ONLY here, as a Worker secret:
 //   npx wrangler secret put COINGECKO_API_KEY
@@ -96,7 +96,7 @@ async function handleApi(request, env, ctx) {
 
   // Cache key never includes the API key.
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://trench-replay.cache${path}?${qs}`);
+  const cacheKey = new Request(`https://jeets-bid.cache${path}?${qs}`);
   if (cache) {
     const hit = await cache.match(cacheKey);
     if (hit) return hit;
@@ -167,6 +167,21 @@ async function handleWs(request, env) {
   return new Response(null, { status: 101, webSocket: client });
 }
 
+const IMG_HOSTS = new Set(['coin-images.coingecko.com', 'assets.coingecko.com', 'assets.geckoterminal.com', 'tokens.geckoterminal.com']);
+
+// Token logos, re-served with CORS so they can be drawn into the exported video.
+async function handleImg(request) {
+  let u;
+  try { u = new URL(new URL(request.url).searchParams.get('u') || ''); } catch { return new Response('Bad url', { status: 400 }); }
+  if (u.protocol !== 'https:' || !IMG_HOSTS.has(u.hostname)) return new Response('Host not allowed', { status: 404 });
+  const r = await fetch(u.toString(), { cf: { cacheTtl: 86_400, cacheEverything: true } });
+  const type = r.headers.get('content-type') || '';
+  if (!r.ok || !type.startsWith('image/')) return new Response('Not an image', { status: 404 });
+  return new Response(r.body, {
+    headers: { 'content-type': type, 'cache-control': 'public, max-age=86400', 'access-control-allow-origin': '*' },
+  });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
@@ -174,6 +189,7 @@ export default {
       if (pathname === '/api/health') return json(200, { ok: true, key: !!env.COINGECKO_API_KEY, plan: env.CG_PLAN || 'pro' });
       if (pathname.startsWith('/api/')) return await handleApi(request, env, ctx);
       if (pathname === '/ws') return await handleWs(request, env);
+      if (pathname === '/img') return await handleImg(request);
     } catch (e) {
       return json(502, { error: 'Proxy error: ' + e.message });
     }

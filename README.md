@@ -1,4 +1,4 @@
-# ▶ Trench Replay
+# ▶ JEETS (jeets.bid)
 
 **Instant-replay videos for Solana memecoin charts.** Paste a contract address and get a 30-second clip of the coin's life, rebuilt trade by trade from onchain data:
 
@@ -13,15 +13,15 @@ Built from scratch during the hackathon (from 1 Dec 2026). Everything in this re
 
 ## Features
 
-| Mode | What it does |
+| | What it does |
 | --- | --- |
-| **Replay a coin** | Any Solana token or pool address, with a window such as *launch → +6h* or *last 24h*. Pulls every trade across all of the token's pools. |
-| **Replay my trade** | Paste or connect (Phantom / Solflare) your wallet. Your buys and sells are drawn on the chart, your bubble is ringed in blue, and the end card shows your PnL. |
-| **Go live** | Streams new trades over the CoinGecko WebSocket and updates the chart and bubbles as they happen. |
-| **Export** | Records a watermarked 30-second MP4/WebM (9:16, 1:1 or 16:9) in the browser. Also saves an end-card PNG and opens share links for X and Telegram. |
-| **Verdict JSON** | A machine-readable risk verdict (flags, stats, key moments) for trading bots and AI agents. |
-| **Discover** | Pick a coin from trending or new Solana pools. |
-| **Simulated demos** | Synthetic rug and runner scenarios for trying the app without API calls. They are stamped `SIMULATED DATA` everywhere. |
+| **Trenches board** | Live list of new pairs, trending pairs and the ones dumping, with market cap, liquidity, 1h volume, buys/sells and 5m/1h/24h moves. One click replays any of them. Refreshes every 30 seconds, with a trending ticker on top. |
+| **Replay a coin** | Paste any Solana token or pool address. The window is picked automatically (launch onward for young coins, last 24h for older ones) or set by hand. |
+| **Replay my trade** | Connect Phantom, Solflare or Backpack, or paste a wallet. Your buys and sells are drawn on the chart, your bubble is ringed in blue, and your PnL goes on the end card. |
+| **Verdict panel** | A pattern label (`RUG PATTERN`, `RUNNER`, `ROUND TRIP`, `PUMPING`, `CHOP`), a risk meter, red flags, and the key moments, each clickable to jump the clip there. |
+| **Share sheet** | Every share opens a preview. The clip renders right there, then plays back. Save it, use the phone's share menu (with the video file attached), post to X or Telegram, or copy the link. The Image tab gives the end card as a PNG instantly. |
+| **Live** | Streams new trades over the CoinGecko WebSocket and grows the chart and bubbles as they happen. |
+| **Verdict JSON** | `{ }` on the verdict card copies a machine-readable verdict for bots and agents. |
 
 ## CoinGecko API usage (core of the product)
 
@@ -36,10 +36,16 @@ All data comes from the CoinGecko onchain (GeckoTerminal) API on network `solana
 | `GET /onchain/networks/solana/tokens/{address}/top_traders` | top realised PnL on the end card |
 | `GET /onchain/networks/solana/pools/{pool}` | resolves a pasted pool address to its token |
 | `GET /onchain/networks/solana/pools/{pool}/trades` | fallback (last 300 trades) on plans without time-range access |
-| `GET /onchain/networks/solana/trending_pools`, `/new_pools` | discovery list |
+| `GET /onchain/networks/solana/trending_pools`, `/new_pools` | Trenches board and ticker |
 | `wss://stream.coingecko.com/v1` `OnchainTrade` channel | live mode |
 
-**How trades are fetched:** the range endpoint is walked in time order from launch. Any interval that overflows one page is split in half until each piece fits, and a very short, dense interval is paged with `cursor`. If the trade cap is hit, the replay keeps an unbroken run from launch and only the tail is cut. A launch's opening blocks are never lost.
+**Why it's fast:**
+- The token and pool lookups start as soon as a valid address is pasted, before Replay is pressed.
+- Token, pools, trades, liquidity events and top traders are fetched in parallel.
+- The trade window is pre-split into chunks that are small near launch, where trading is densest, and up to 5 requests run at once.
+- A page that overflows is kept: the part of the interval it fully covers is marked done, and only the remainder is fetched, split in two so it can run in parallel. No calls are wasted.
+- Closed historical ranges are cached at the edge (1 day), in the browser's Cache API, and in memory, so replays are instant on revisit.
+- If the trade cap is hit, only the unbroken run from launch is kept, so a launch's opening blocks are never lost.
 
 ## Keeping the API key secret
 
@@ -49,6 +55,7 @@ The browser **never** receives the key. The site calls `/api/*` and `/ws` on its
 - only an **allowlist** of read-only Solana onchain endpoints and parameters is forwarded; anything else returns 404
 - **origin check** (`ALLOWED_ORIGINS`) and a per-IP request budget
 - **edge caching**: historical trade ranges are cached for a day, so replaying the same coin repeatedly costs nothing
+- token logos are re-served through `/img` from an allowlist of CoinGecko image hosts, so they can be drawn into exported videos
 - the WebSocket bridge only forwards `OnchainTrade` subscribe / `set_pools` messages for Solana pools (max 10 pools per connection)
 
 For a public launch, also add a [Cloudflare rate-limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/) on `/api/*`, since the in-worker budget is per isolate.
@@ -88,7 +95,7 @@ npx wrangler secret put COINGECKO_API_KEY
 npx wrangler deploy
 ```
 
-Then set `ALLOWED_ORIGINS` in `wrangler.toml` to your deployed URL (e.g. `https://trench-replay.<you>.workers.dev`) and deploy again. Set `CG_PLAN = "demo"` if you use a Demo key (time-range trades, liquidity events and top traders need Analyst or above, so the app falls back to the last 300 trades).
+`wrangler.toml` serves the site on `jeets.bid` (the domain must be a zone in the same Cloudflare account) and only lets `https://jeets.bid` and `https://www.jeets.bid` use the API proxy. Add your `workers.dev` URL to `ALLOWED_ORIGINS` if you use it. Set `CG_PLAN = "demo"` if you use a Demo key (time-range trades, liquidity events and top traders need Analyst or above, so the app falls back to the last 300 trades).
 
 ## Project layout
 
@@ -96,11 +103,10 @@ Then set `ALLOWED_ORIGINS` in `wrangler.toml` to your deployed URL (e.g. `https:
 public/            static site (no build step)
   index.html
   css/style.css
-  js/app.js        UI, playback, recording, sharing, live mode
+  js/app.js        board, routing, loading pipeline, player, share sheet, wallet, live mode
   js/api.js        CoinGecko client (via /api proxy), trade normalisation, chronological fetcher
   js/analyze.js    time warp, candles, wallets, moment detection, verdict JSON
   js/render.js     canvas renderer (header, candles, bubbles, captions, end card, watermark)
-  js/demo.js       simulated scenarios
   js/format.js
 worker/index.js    Cloudflare Worker: key-holding API + WebSocket proxy
 dev-server.mjs     local server using the same worker code
@@ -124,13 +130,12 @@ Time is warped (half trade-count, half wall-clock), so a frantic first minute ge
 
 - CoinGecko does not mark the token creator, so wallets are labelled **by behaviour only**: *earliest wallet*, *sniper*, *same-block buyers*. The app never says "dev".
 - Every clip carries a permanent watermark in two places (in the chart and in the footer), the source label, and "Behaviour labels, not accusations · NFA". This makes clips harder to reuse as fake-profit marketing.
-- Simulated demos are stamped `SIMULATED DATA` across the frame.
 
 ## Known limits
 
 - Liquidity events only cover PumpSwap and Meteora DAMM v2 pools, with history from May 2026.
 - Whether pump.fun bonding-curve trades show up depends on CoinGecko indexing that pool. Token-level trades include every indexed pool, so check a few fresh launches before relying on it.
-- Recording happens in real time in the browser; keep the tab visible while recording.
+- Clips render in real time in the browser (about 30 seconds); keep the tab open while it renders.
 
 ## Roadmap
 

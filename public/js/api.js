@@ -16,37 +16,64 @@ export class CoinGecko {
   constructor({ base = '/api' } = {}) {
     this.base = base.replace(/\/$/, '');
     this.calls = 0;
+    this.memo = new Map(); // url -> {exp, promise}  (dedupes prefetch + repeat lookups)
   }
 
-  async get(path, params = {}) {
+  // TTL in ms for the in-memory memo; closed historical trade ranges never change.
+  ttl(path, params) {
+    if (path.endsWith('/trades/range')) return +params.to * 1000 < Date.now() - 10 * 60_000 ? 3600_000 : 20_000;
+    if (path.endsWith('_pools')) return 30_000;
+    return 120_000;
+  }
+
+  get(path, params = {}) {
     const url = new URL(this.base + path, location.href);
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
     }
+    const key = url.toString();
+    const hit = this.memo.get(key);
+    if (hit && hit.exp > Date.now()) return hit.promise;
+    const immutable = path.endsWith('/trades/range') && +params.to * 1000 < Date.now() - 10 * 60_000;
+    const promise = this.fetchJson(key, path, immutable);
+    this.memo.set(key, { exp: Date.now() + this.ttl(path, params), promise });
+    promise.catch(() => this.memo.delete(key));
+    if (this.memo.size > 800) this.memo.delete(this.memo.keys().next().value);
+    return promise;
+  }
 
+  async fetchJson(key, path, immutable) {
+    // Closed ranges also go to the browser Cache API, so replays are instant on revisit.
+    let store = null;
+    if (immutable && 'caches' in window) {
+      try {
+        store = await caches.open('jeets-bid-v1');
+        const c = await store.match(key);
+        if (c) return c.json();
+      } catch { store = null; }
+    }
     for (let attempt = 0; attempt < 4; attempt++) {
       this.calls++;
       let res;
       try {
-        res = await fetch(url.toString(), { headers: { accept: 'application/json' } });
+        res = await fetch(key, { headers: { accept: 'application/json' } });
       } catch (e) {
-        if (attempt === 3) throw new ApiError(0, 'Network error: ' + e.message, path);
-        await sleep(600 * 2 ** attempt);
+        if (attempt === 3) throw new ApiError(0, 'Network error. Check your connection.', path);
+        await sleep(400 * 2 ** attempt);
         continue;
       }
-      if (res.status === 429) {
-        await sleep(1200 * 2 ** attempt);
-        continue;
-      }
+      if (res.status === 429) { await sleep(900 * 2 ** attempt); continue; }
+      const text = await res.text();
       let body = null;
-      try { body = await res.json(); } catch { /* ignore */ }
+      try { body = JSON.parse(text); } catch { /* ignore */ }
       if (!res.ok) {
         const msg = body?.status?.error_message || body?.error || body?.errors?.[0]?.title || res.statusText;
         throw new ApiError(res.status, msg || `HTTP ${res.status}`, path);
       }
+      if (store) store.put(key, new Response(text, { headers: { 'content-type': 'application/json' } })).catch(() => {});
       return body;
     }
-    throw new ApiError(429, 'Rate limited; try again in a minute.', path);
+    throw new ApiError(429, 'Busy right now. Try again in a minute.', path);
   }
 
   token(address) {
@@ -159,51 +186,93 @@ export function normalizeLiquidity(item) {
 
 // ---- trade fetching -------------------------------------------------------
 
-// Fetch every trade for `token` in [fromMs, toMs], walking chronologically from the start so
-// that a budget cut drops the tail, never the launch. Intervals that overflow one page are
-// split in half until they fit; very short intervals are paged with the cursor.
-export async function fetchTradesChrono(api, token, fromMs, toMs, { maxTrades = 3000, onProgress } = {}) {
-  const maxCalls = Math.ceil(maxTrades / 300) * 2 + 6;
+// Fetch every trade for `token` in [fromMs, toMs], fast:
+//  * the window is pre-split into chunks that are small near the start (launches are dense),
+//  * up to `concurrency` requests run at once, earliest interval first,
+//  * an overflowing page is kept: the part of the interval it fully covers is marked done and only
+//    the remainder is re-queued (split in two so it can run in parallel),
+//  * if the budget runs out, only trades in the unbroken prefix from the start are kept, so a cut
+//    always drops the tail, never the launch.
+export function fetchTradesChrono(api, token, fromMs, toMs, { maxTrades = 3000, concurrency = 5, denseStart = true, onProgress } = {}) {
+  const maxCalls = Math.ceil(maxTrades / 300) * 2 + 10 + concurrency;
+  const A = Math.floor(fromMs / 1000), B = Math.floor(toMs / 1000);
   const byId = new Map();
-  let calls = 0;
-  let truncated = false;
-  let completeUntil = Math.floor(fromMs / 1000);
-  const report = () => onProgress?.({ trades: byId.size, calls, until: completeUntil * 1000 });
+  const done = [];
+  const queue = [];
+  let calls = 0, active = 0, stop = false, finished = false;
 
-  async function rec(a, b) {
-    if (truncated) return;
-    if (calls >= maxCalls || byId.size >= maxTrades) { truncated = true; return; }
-    calls++;
-    const first = await api.tokenTradesRange(token, a, b);
-    const page = first.data || [];
-    if (!first.meta?.next_cursor) {
-      for (const t of page) byId.set(t.id, t);
-      completeUntil = b;
-      report();
-      return;
-    }
-    if (b - a > 20) {
-      const m = a + Math.floor((b - a) / 2);
-      await rec(a, m);
-      await rec(m + 1, b);
-      return;
-    }
-    // Tiny but dense window: page through it.
-    for (const t of page) byId.set(t.id, t);
-    let cursor = first.meta.next_cursor;
-    while (cursor) {
-      if (calls >= maxCalls) { truncated = true; break; }
-      calls++;
-      const r = await api.tokenTradesRange(token, a, b, cursor);
-      for (const t of r.data || []) byId.set(t.id, t);
-      cursor = r.meta?.next_cursor;
-      report();
-    }
-    if (!truncated) completeUntil = b;
+  // initial chunks
+  const cuts = [A];
+  if (denseStart) {
+    for (let d = 120; A + d < B; d *= 3) cuts.push(A + d);
+  } else {
+    const n = 4;
+    for (let k = 1; k < n; k++) cuts.push(A + Math.floor(((B - A) * k) / n));
   }
+  cuts.push(B + 1);
+  for (let i = 0; i < cuts.length - 1; i++) if (cuts[i] <= cuts[i + 1] - 1) queue.push({ a: cuts[i], b: cuts[i + 1] - 1 });
 
-  await rec(Math.floor(fromMs / 1000), Math.floor(toMs / 1000));
-  return { items: [...byId.values()], truncated, completeUntil: completeUntil * 1000, calls };
+  const prefix = () => {
+    const iv = [...done].sort((x, y) => x[0] - y[0]);
+    let end = A - 1;
+    for (const [a, b] of iv) { if (a > end + 1) break; end = Math.max(end, b); }
+    return end;
+  };
+
+  const prefixCount = () => {
+    const end = prefix();
+    let n = 0;
+    for (const x of byId.values()) if (Date.parse(x.attributes.block_timestamp) / 1000 <= end) n++;
+    return n;
+  };
+
+  return new Promise((resolve, reject) => {
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      const end = Math.min(B, prefix());
+      const truncated = end < B;
+      let items = [...byId.values()];
+      if (truncated) items = items.filter((x) => Date.parse(x.attributes.block_timestamp) / 1000 <= end);
+      resolve({ items, truncated, completeUntil: (end + 1) * 1000, calls });
+    };
+    const report = () => onProgress?.({ trades: byId.size, calls, until: (Math.min(B, prefix()) + 1) * 1000, frac: (prefix() - A + 1) / (B - A + 1) });
+
+    const handle = (job, r) => {
+      const page = r.data || [];
+      for (const t of page) byId.set(t.id, t);
+      const next = r.meta?.next_cursor;
+      if (!next) { done.push([job.a, job.b]); return; }
+      if (job.cursor || page.length < 2) { queue.push({ ...job, cursor: next }); return; }
+      const ts = page.map((x) => Math.floor(Date.parse(x.attributes.block_timestamp) / 1000));
+      const desc = ts[0] >= ts[ts.length - 1];
+      const lo = Math.min(...ts), hi = Math.max(...ts);
+      let rest;
+      if (desc) { if (lo + 1 <= job.b) done.push([lo + 1, job.b]); rest = { a: job.a, b: lo }; }
+      else { if (job.a <= hi - 1) done.push([job.a, hi - 1]); rest = { a: hi, b: job.b }; }
+      if (rest.a === job.a && rest.b === job.b) { queue.push({ ...job, cursor: next }); return; } // one busy second
+      if (rest.b - rest.a > 20) {
+        const m = rest.a + Math.floor((rest.b - rest.a) / 2);
+        queue.push({ a: rest.a, b: m }, { a: m + 1, b: rest.b });
+      } else queue.push(rest);
+    };
+
+    const pump = () => {
+      if (finished) return;
+      while (!stop && active < concurrency && queue.length) {
+        if (calls >= maxCalls || prefixCount() >= maxTrades) { stop = true; break; }
+        queue.sort((x, y) => x.a - y.a);
+        const job = queue.shift();
+        active++; calls++;
+        api.tokenTradesRange(token, job.a, job.b, job.cursor).then(
+          (r) => { active--; handle(job, r); report(); pump(); },
+          (e) => { active--; stop = true; if (!byId.size) { finished = true; reject(e); } else pump(); },
+        );
+      }
+      if (active === 0 && (stop || !queue.length)) finish();
+    };
+    pump();
+  });
 }
 
 export async function fetchLiquidity(api, pool, maxPages = 8) {

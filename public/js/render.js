@@ -21,8 +21,8 @@ const KIND_COL = {
   lp_add: COL.up, cluster: COL.purple, you: COL.you, live: COL.down,
 };
 const VERDICT_COL = { 'RUG PATTERN': COL.down, RUNNER: COL.up, 'ROUND TRIP': '#ff8a3d', PUMPING: COL.up, CHOP: COL.dim, LIVE: COL.down };
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-const MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
+const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const MONO = '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
 
 export class Renderer {
   constructor(canvas) {
@@ -31,7 +31,11 @@ export class Renderer {
     this.format = 'vertical';
     this.m = null;
     this.live = false;
+    this.avatar = null;
+    this.brand = 'jeets.bid';
   }
+
+  setAvatar(img) { this.avatar = img && img.naturalWidth ? img : null; }
 
   setModel(m, { format = this.format, live = false } = {}) {
     this.m = m;
@@ -154,12 +158,10 @@ export class Renderer {
     this.drawBubbles(u);
     this.drawCaption(c, u);
     this.drawFooter();
-    if (m.meta.simulated) this.drawSimStamp();
     if (!this.live && c < CLIP.intro + 0.4) this.drawIntro(c);
     if (!this.live && c > CLIP.intro + CLIP.body) {
       this.drawOutro(c - CLIP.intro - CLIP.body);
       this.drawFooter(); // watermark stays on top of the end card
-      if (m.meta.simulated) this.drawSimStamp();
     }
   }
 
@@ -170,13 +172,17 @@ export class Renderer {
     ctx.textBaseline = 'alphabetic';
     // token
     ctx.fillStyle = COL.text;
-    ctx.font = `900 ${64 * s}px ${FONT}`;
+    const av = 92 * s;
+    drawAvatar(ctx, this.avatar, m.meta.symbol, R.x + pad, R.y + 34 * s, av);
+    const tx = R.x + pad + av + 22 * s;
+    ctx.fillStyle = COL.text;
+    ctx.font = `900 ${60 * s}px ${FONT}`;
     ctx.textAlign = 'left';
     const sym = '$' + (m.meta.symbol || '???').toUpperCase().slice(0, 12);
-    ctx.fillText(sym, R.x + pad, R.y + 82 * s);
-    ctx.font = `500 ${24 * s}px ${MONO}`;
+    ctx.fillText(sym, tx, R.y + 82 * s);
+    ctx.font = `500 ${22 * s}px ${MONO}`;
     ctx.fillStyle = COL.dim;
-    ctx.fillText(`SOLANA · ${shortAddr(m.meta.address, 6)}`, R.x + pad, R.y + 122 * s);
+    ctx.fillText(`SOLANA · ${shortAddr(m.meta.address, 5)}`, tx, R.y + 120 * s);
 
     // value
     const price = tr.price;
@@ -344,7 +350,7 @@ export class Renderer {
     ctx.fillStyle = '#fff';
     ctx.font = `900 ${30 * s}px ${FONT}`;
     ctx.textAlign = 'left';
-    ctx.fillText('▶ TRENCH REPLAY', R.x + 14 * s, R.y + PH - 16 * s);
+    ctx.fillText('▶ JEETS', R.x + 14 * s, R.y + PH - 16 * s);
     ctx.restore();
   }
 
@@ -470,26 +476,13 @@ export class Renderer {
     ctx.textAlign = 'left';
     ctx.fillStyle = COL.text;
     ctx.font = `900 ${30 * s}px ${FONT}`;
-    ctx.fillText('▶ TRENCH REPLAY', R.x + 40 * s, R.y + R.h / 2);
+    ctx.fillText('▶ JEETS', R.x + 40 * s, R.y + R.h / 2);
     ctx.textAlign = 'right';
     ctx.fillStyle = COL.dim;
     ctx.font = `500 ${18 * s}px ${FONT}`;
-    ctx.fillText(m.meta.simulated ? 'SIMULATED DATA · not a real token' : 'Data: CoinGecko API · onchain trades', R.x + R.w - 40 * s, R.y + R.h / 2 - 12 * s);
+    ctx.fillText(`Replay any coin at ${this.brand} · data: CoinGecko API`, R.x + R.w - 40 * s, R.y + R.h / 2 - 12 * s);
     ctx.fillText('Behaviour labels, not accusations · NFA', R.x + R.w - 40 * s, R.y + R.h / 2 + 14 * s);
     ctx.textBaseline = 'alphabetic';
-  }
-
-  drawSimStamp() {
-    const { ctx, W, H, s } = this;
-    ctx.save();
-    ctx.translate(W / 2, H / 2);
-    ctx.rotate(-0.35);
-    ctx.globalAlpha = 0.12;
-    ctx.fillStyle = COL.down;
-    ctx.font = `900 ${120 * s}px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.fillText('SIMULATED DATA', 0, 0);
-    ctx.restore();
   }
 
   drawIntro(c) {
@@ -570,6 +563,36 @@ export class Renderer {
     ctx.fillText(`CA ${m.meta.address}`.slice(0, 60), W / 2, H * 0.9);
     ctx.restore();
   }
+}
+
+function drawAvatar(ctx, img, sym, x, y, d) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2);
+  ctx.clip();
+  if (img) {
+    ctx.drawImage(img, x, y, d, d);
+  } else {
+    let h = 0;
+    for (const ch of sym || '?') h = (h * 31 + ch.charCodeAt(0)) % 360;
+    const g = ctx.createLinearGradient(x, y, x + d, y + d);
+    g.addColorStop(0, `hsl(${h},80%,55%)`);
+    g.addColorStop(1, `hsl(${(h + 60) % 360},80%,35%)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, d, d);
+    ctx.fillStyle = '#fff';
+    ctx.font = `900 ${d * 0.42}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((sym || '?').slice(0, 2).toUpperCase(), x + d / 2, y + d / 2 + 2);
+    ctx.textBaseline = 'alphabetic';
+  }
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2);
+  ctx.stroke();
 }
 
 function layout(format, W, H) {

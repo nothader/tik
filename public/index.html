@@ -2,120 +2,250 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Trench Replay · instant replays of Solana memecoin charts</title>
-  <meta name="description" content="Paste a Solana contract address and get a 30-second replay of the coin's life, rebuilt trade by trade from onchain data.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>▶</text></svg>">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>JEETS · Every memecoin, replayed in 30 seconds</title>
+  <meta name="description" content="Paste any Solana contract address and watch the coin's life rebuilt trade by trade: snipers, dumps, LP pulls and every wallet. Share the clip in one tap.">
+  <meta name="theme-color" content="#08090b">
+  <meta property="og:title" content="JEETS">
+  <meta property="og:description" content="Every memecoin has a story. Watch it in 30 seconds.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%23b6ff3b'/><path d='M24 18l22 14-22 14z' fill='%2308090b'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand">▶ TRENCH REPLAY</div>
-    <div class="tag">Sports highlights for the trenches: any Solana memecoin, rebuilt trade by trade.</div>
+  <header class="nav">
+    <a class="logo" href="./" data-home>
+      <span class="logo-mark"><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></span>
+      <span class="logo-word">JEETS</span>
+    </a>
+    <form class="search" id="navSearch" autocomplete="off">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="navQ" placeholder="Paste a Solana contract address" spellcheck="false" aria-label="Contract address">
+      <button class="btn sm lime" type="submit">Replay</button>
+    </form>
+    <nav class="tabs">
+      <a href="./" data-home class="on">Trenches</a>
+      <a href="./#how" data-how>How it works</a>
+    </nav>
+    <button class="btn wallet" id="walletBtn">
+      <span class="dot"></span><span id="walletLabel">Connect wallet</span>
+    </button>
   </header>
 
-  <main>
-    <section class="controls">
-      <div id="proxy" class="proxy">Checking API proxy…</div>
+  <div class="ticker" id="ticker" hidden><div class="ticker-track" id="tickerTrack"></div></div>
 
-      <label for="ca">Contract address (Solana token or pool)</label>
-      <input id="ca" placeholder="e.g. 7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr" spellcheck="false" autocomplete="off">
-
-      <div class="row">
-        <div>
-          <label for="window">Window</label>
-          <select id="window">
-            <option value="L1h">Launch → +1h</option>
-            <option value="L6h" selected>Launch → +6h</option>
-            <option value="L24h">Launch → +24h</option>
-            <option value="L7d">Launch → +7d</option>
-            <option value="L30d">Launch → +30d</option>
-            <option value="R1h">Last 1h</option>
-            <option value="R24h">Last 24h</option>
-            <option value="R7d">Last 7d</option>
-          </select>
-        </div>
-        <div>
-          <label for="cap">Trade cap</label>
-          <select id="cap">
-            <option value="1500">1,500</option>
-            <option value="3000" selected>3,000</option>
-            <option value="6000">6,000</option>
-            <option value="12000">12,000</option>
-          </select>
+  <!-- ============================== HOME ============================== -->
+  <main id="home" class="view">
+    <section class="hero">
+      <div class="hero-copy">
+        <span class="eyebrow"><span class="pulse"></span> Live on Solana</span>
+        <h1>Every memecoin has a story.<br><span class="hl">Watch it in 30 seconds.</span></h1>
+        <p class="lede">Paste any contract address. We rebuild the chart trade by trade from onchain data: who sniped the open, who dumped, when the LP got pulled. Then you share the clip.</p>
+        <form class="hero-search" id="heroSearch" autocomplete="off">
+          <input id="heroQ" placeholder="Paste a contract address…" spellcheck="false" aria-label="Contract address">
+          <button class="btn lime lg" type="submit">▶ Replay it</button>
+        </form>
+        <ul class="hero-points">
+          <li><b>Trade by trade</b> Every candle rebuilt from raw swaps</li>
+          <li><b>Every wallet</b> Bubbles sized by what they traded</li>
+          <li><b>Ready to post</b> 9:16 · 1:1 · 16:9 clips, one tap</li>
+        </ul>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="phone-mock">
+          <div class="pm-head"><span class="pm-av"></span><span class="pm-sym">$JEET</span><span class="pm-mc">$418k</span></div>
+          <div class="pm-chart">
+            <i style="--h:18%"></i><i style="--h:26%"></i><i style="--h:24%"></i><i style="--h:35%"></i><i style="--h:44%"></i><i style="--h:41%"></i><i style="--h:55%"></i><i style="--h:63%"></i><i style="--h:71%"></i><i style="--h:69%"></i><i style="--h:82%"></i><i style="--h:90%"></i><i class="r" style="--h:84%"></i><i class="r" style="--h:61%"></i><i class="r" style="--h:12%"></i><i class="r" style="--h:8%"></i>
+          </div>
+          <div class="pm-bubbles"><b style="--s:46px;--x:42%;--y:40%" class="r"></b><b style="--s:30px;--x:66%;--y:30%"></b><b style="--s:22px;--x:22%;--y:58%"></b><b style="--s:16px;--x:74%;--y:66%" class="r"></b><b style="--s:12px;--x:30%;--y:22%"></b><b style="--s:18px;--x:56%;--y:72%"></b><b style="--s:10px;--x:84%;--y:44%"></b><b style="--s:14px;--x:12%;--y:34%" class="r"></b></div>
+          <div class="pm-cap"><span>+55m</span>LP pulled. −97%</div>
         </div>
       </div>
-
-      <label for="wallet">Replay my trade (optional wallet)</label>
-      <div class="row tight">
-        <input id="wallet" placeholder="Your Solana wallet address" spellcheck="false" autocomplete="off">
-        <button id="phantom" class="ghost" title="Connect Phantom or Solflare to fill in your address">Connect wallet</button>
-      </div>
-
-      <label for="format">Format</label>
-      <select id="format"></select>
-
-      <button id="build" class="primary">Build replay</button>
-      <div class="row">
-        <button id="demoRug" class="ghost">Simulated rug demo</button>
-        <button id="demoRunner" class="ghost">Simulated runner demo</button>
-      </div>
-
-      <div id="progress" class="progress"></div>
-      <div id="log" class="log" aria-live="polite"></div>
-
-      <details class="discover-wrap">
-        <summary>Find a coin to replay</summary>
-        <div class="row">
-          <button id="trending" class="ghost">Trending on Solana</button>
-          <button id="newpools" class="ghost">New pools</button>
-        </div>
-        <div id="discover" class="discover"></div>
-      </details>
     </section>
 
-    <section class="stage">
-      <div class="canvas-wrap"><canvas id="canvas" width="1080" height="1920"></canvas></div>
-      <div class="player">
-        <button id="play">▶ Play</button>
-        <input id="scrub" type="range" min="0" max="30" step="0.01" value="0">
-        <span id="clock" class="clock">0:00 / 0:30</span>
+    <section class="board card">
+      <div class="board-head">
+        <h2>Trenches</h2>
+        <div class="seg" id="boardSeg" role="tablist">
+          <button data-k="new" class="on">🌱 New pairs</button>
+          <button data-k="trending">🔥 Trending</button>
+          <button data-k="dumping">🩸 Dumping</button>
+        </div>
+        <span class="muted small" id="boardUpdated"></span>
       </div>
-      <div class="actions">
-        <button id="record" class="primary">● Record 30s clip</button>
-        <button id="thumb">Save end card PNG</button>
-        <button id="copyCaption">Copy post text</button>
-        <button id="shareX">Post on X</button>
-        <button id="shareTg">Telegram</button>
-        <button id="live" title="Stream new trades in real time over the CoinGecko WebSocket">◉ Go live</button>
+      <div class="table" id="board">
+        <div class="tr th">
+          <span>Token</span><span>Age</span><span>MCap</span><span>Liq</span><span class="hide-sm">Vol 1h</span><span class="hide-sm">Txns 1h</span><span>5m</span><span>1h</span><span class="hide-sm">24h</span><span></span>
+        </div>
+        <div id="boardRows"></div>
       </div>
-      <div id="summary" class="summary"></div>
     </section>
 
-    <section class="side">
-      <h3>Moments</h3>
-      <ol id="moments" class="moments"><li class="dim">Build a replay to see detected moments.</li></ol>
-
-      <h3>Verdict JSON <span class="dim small">for bots and agents</span></h3>
-      <div class="row">
-        <button id="verdictCopy">Copy</button>
-        <button id="verdictDl">Download</button>
-      </div>
-      <pre id="verdict" class="verdict">{}</pre>
-
-      <h3>How to read it</h3>
-      <ul class="notes">
-        <li>Each bubble is a wallet, sized by how much it traded. Green means a net buyer and red a net seller. A gold ring marks a wallet that bought in the opening blocks or was the earliest wallet.</li>
-        <li>Labels describe behaviour only. CoinGecko does not mark token creators, so we never say “dev”.</li>
-        <li>Liquidity add and remove events are only covered for PumpSwap and Meteora DAMM v2 pools, from May 2026 onward.</li>
-        <li>Time is warped: busy minutes get more screen time than quiet hours. The real elapsed time is shown at the top.</li>
-      </ul>
+    <section class="how" id="how">
+      <div class="how-card"><span class="n">01</span><h3>Paste a CA</h3><p>Any Solana token or pool. Fresh launches, old runners, last night's rug.</p></div>
+      <div class="how-card"><span class="n">02</span><h3>Watch it happen</h3><p>Candles form in real time. Every wallet pops as it trades. We call out the moments that matter.</p></div>
+      <div class="how-card"><span class="n">03</span><h3>Post the clip</h3><p>Save the video or share it straight to X, TikTok or Telegram. Connect your wallet to add your own entries and exits.</p></div>
     </section>
   </main>
 
+  <!-- ============================== REPLAY ============================== -->
+  <main id="replay" class="view" hidden>
+    <div class="crumbs"><a href="./" data-home>← Trenches</a></div>
+    <div class="replay-grid">
+      <aside class="col left">
+        <div class="card token-card">
+          <div class="tc-top">
+            <img id="tAvatar" class="avatar lg" alt="">
+            <div class="tc-id">
+              <div class="tc-sym" id="tSym">—</div>
+              <div class="tc-name" id="tName">Loading…</div>
+            </div>
+          </div>
+          <button class="ca-pill" id="tCa" title="Copy contract address"><span id="tCaText">—</span><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>
+          <div class="chips" id="tChips"></div>
+          <div class="stats" id="tStats">
+            <div><span>MCap</span><b id="sMcap">—</b></div>
+            <div><span>ATH</span><b id="sAth">—</b></div>
+            <div><span>Volume</span><b id="sVol">—</b></div>
+            <div><span>Trades</span><b id="sTrades">—</b></div>
+            <div><span>Wallets</span><b id="sWallets">—</b></div>
+            <div><span>Never sold</span><b id="sHold">—</b></div>
+          </div>
+        </div>
+
+        <div class="card verdict-card" id="verdictCard">
+          <div class="vc-head"><span class="label">Verdict</span><button class="icon-btn" id="jsonBtn" title="Copy verdict as JSON">{ }</button></div>
+          <div class="vc-badge" id="vBadge">—</div>
+          <div class="risk"><div class="risk-bar"><i id="vRisk"></i></div><span id="vRiskTxt">Risk —</span></div>
+          <ul class="flags" id="vFlags"></ul>
+        </div>
+      </aside>
+
+      <section class="col center">
+        <div class="stage" id="stage">
+          <canvas id="canvas" width="1080" height="1920"></canvas>
+          <div class="loader" id="loader">
+            <div class="ld-ring"></div>
+            <ol class="steps" id="steps">
+              <li data-s="0">Finding the token</li>
+              <li data-s="1">Locating pools &amp; launch</li>
+              <li data-s="2">Pulling every trade <em id="ldTrades"></em></li>
+              <li data-s="3">Liquidity &amp; top traders</li>
+              <li data-s="4">Cutting the clip</li>
+            </ol>
+            <div class="ld-bar"><i id="ldBar"></i></div>
+          </div>
+          <div class="error-state" id="errorState" hidden>
+            <div class="es-ico">⚠︎</div>
+            <h3 id="errTitle">Couldn't build this replay</h3>
+            <p id="errMsg"></p>
+            <button class="btn" data-home>Back to trenches</button>
+          </div>
+        </div>
+        <div class="player">
+          <button class="play" id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="playIco" d="M8 5l11 7-11 7z"/></svg></button>
+          <input id="scrub" type="range" min="0" max="30" step="0.01" value="0" aria-label="Seek">
+          <span id="clock" class="clock">0:00</span>
+        </div>
+        <div class="seg fmt" id="fmtSeg">
+          <button data-f="vertical" class="on">9:16</button>
+          <button data-f="square">1:1</button>
+          <button data-f="landscape">16:9</button>
+        </div>
+        <div class="cta">
+          <button class="btn lime lg" id="shareBtn"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Share clip</button>
+          <button class="btn lg" id="saveBtn"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Save</button>
+          <button class="btn lg ghost" id="liveBtn" title="Watch new trades arrive in real time"><span class="live-dot"></span>Live</button>
+        </div>
+      </section>
+
+      <aside class="col right">
+        <div class="card">
+          <div class="card-h"><h3>Key moments</h3><span class="muted small" id="momCount"></span></div>
+          <ol class="moments" id="moments"></ol>
+        </div>
+
+        <div class="card you-card" id="youCard">
+          <div class="card-h"><h3>Your trade</h3></div>
+          <p class="muted small" id="youHint">Connect your wallet to draw your entries and exits on the clip.</p>
+          <div class="you-row">
+            <input id="wallet" placeholder="Wallet address" spellcheck="false" autocomplete="off">
+            <button class="btn sm" id="youConnect">Connect</button>
+          </div>
+          <div class="you-stats" id="youStats" hidden>
+            <div><span>In</span><b id="yIn">—</b></div>
+            <div><span>Out</span><b id="yOut">—</b></div>
+            <div><span>Holding</span><b id="yHeld">—</b></div>
+            <div><span>PnL</span><b id="yPnl">—</b></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><h3>Replay window</h3></div>
+          <div class="seg wrap" id="winSeg">
+            <button data-w="auto" class="on">Auto</button>
+            <button data-w="L1h">Launch +1h</button>
+            <button data-w="L6h">+6h</button>
+            <button data-w="L24h">+24h</button>
+            <button data-w="L7d">+7d</button>
+            <button data-w="R1h">Last 1h</button>
+            <button data-w="R24h">Last 24h</button>
+          </div>
+          <div class="depth">
+            <span class="muted small">Detail</span>
+            <div class="seg" id="depthSeg">
+              <button data-d="1500">Fast</button>
+              <button data-d="3000" class="on">Standard</button>
+              <button data-d="8000">Deep</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- ============================== SHARE SHEET ============================== -->
+  <dialog class="sheet" id="shareSheet">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div class="seg" id="sheetTabs">
+          <button data-t="video" class="on">Clip</button>
+          <button data-t="image">Image</button>
+        </div>
+        <button class="icon-btn" id="sheetClose" aria-label="Close">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="preview" id="preview">
+          <canvas id="recCanvas"></canvas>
+          <video id="previewVideo" playsinline loop muted controls hidden></video>
+          <img id="previewImg" alt="Replay end card" hidden>
+          <div class="rec-badge" id="recBadge"><span class="rec-dot"></span><span id="recTxt">Rendering your clip…</span></div>
+        </div>
+        <div class="sheet-side">
+          <div class="rec-progress" id="recProg"><i id="recBar"></i></div>
+          <p class="muted small" id="recHint">Rendering in real time. Keep this tab open, it takes about 30 seconds.</p>
+          <div class="cap-h"><label class="small muted" for="caption">Post text</label><button class="link-btn" id="shCopy">Copy</button></div>
+          <textarea id="caption" rows="6"></textarea>
+          <div class="share-grid">
+            <button class="btn lime" id="shNative"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Share…</button>
+            <button class="btn" id="shSave"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Save</button>
+            <button class="btn" id="shX"><b class="x-logo">𝕏</b>Post</button>
+            <button class="btn" id="shTg"><svg viewBox="0 0 24 24"><path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/></svg>Telegram</button>
+            <button class="btn" id="shLink"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/></svg>Copy link</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
   <footer class="foot">
-    Onchain data <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">powered by CoinGecko API</a>.
-    Not financial advice. Clips are watermarked, and replays use only public onchain data.
+    <span class="logo-word sm">JEETS</span>
+    <span class="muted">Onchain data <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">powered by CoinGecko API</a></span>
+    <span class="muted">Wallet labels describe behaviour, not identity. Not financial advice.</span>
   </footer>
 
   <script type="module" src="js/app.js"></script>

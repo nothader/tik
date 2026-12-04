@@ -1,410 +1,672 @@
 import { CoinGecko, ApiError, normalizeTrade, fetchTradesChrono, fetchLiquidity, openTradeStream } from './api.js';
 import { analyze, verdictJson } from './analyze.js';
 import { Renderer, CLIP, FORMATS } from './render.js';
-import { demoScenario } from './demo.js';
-import { fmtClip, fmtDur, shortAddr, fmtUsd } from './format.js';
+import { fmtClip, fmtDur, shortAddr, fmtUsd, fmtPct, fmtMult } from './format.js';
 
 const $ = (id) => document.getElementById(id);
 const api = new CoinGecko({ base: '/api' });
 const renderer = new Renderer($('canvas'));
+renderer.brand = 'jeets.bid';
 const CANDLES = { vertical: 48, square: 56, landscape: 80 };
 const SOL_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 const state = {
-  source: null, // {meta, trades, lp, topTraders}
-  model: null,
-  c: 0,
-  playing: false,
-  recording: false,
-  stopLive: null,
-  liveTimer: null,
+  source: null, model: null, c: 0, playing: false,
+  format: 'vertical', win: 'auto', depth: 3000,
+  stopLive: null, liveTimer: null, loadId: 0, avatarImg: null,
+  clips: new Map(), // cacheKey -> {blob, url, type}
 };
 
-// ---------------------------------------------------------------- UI helpers
+// ================================================================ small helpers
 
-function log(msg, kind = '') {
-  const el = $('log');
-  const line = document.createElement('div');
-  line.className = 'line ' + kind;
-  line.textContent = msg;
-  el.appendChild(line);
-  el.scrollTop = el.scrollHeight;
-}
-function clearLog() { $('log').textContent = ''; }
-function busy(on) {
-  for (const id of ['build', 'demoRug', 'demoRunner']) $(id).disabled = on;
-}
-function enablePlayer(on) {
-  for (const id of ['play', 'scrub', 'record', 'thumb', 'shareX', 'shareTg', 'copyCaption', 'verdictDl', 'verdictCopy']) $(id).disabled = !on;
-  $('live').disabled = !on || !state.source?.meta.pool || state.source?.meta.simulated;
+function toast(msg, kind = '') {
+  const t = document.createElement('div');
+  t.className = 'toast ' + kind;
+  t.textContent = msg;
+  $('toasts').appendChild(t);
+  setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; }, 2600);
+  setTimeout(() => t.remove(), 3000);
 }
 
-for (const [k, f] of Object.entries(FORMATS)) {
-  const o = document.createElement('option');
-  o.value = k; o.textContent = f.label;
-  $('format').appendChild(o);
+function segSelect(segId, attr, value) {
+  for (const b of $(segId).querySelectorAll('button')) b.classList.toggle('on', b.dataset[attr] === String(value));
+}
+function onSeg(segId, attr, fn) {
+  $(segId).addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    segSelect(segId, attr, b.dataset[attr]);
+    fn(b.dataset[attr]);
+  });
 }
 
-// ---------------------------------------------------------------- proxy health
+const imgUrl = (u) => (u && /^https:\/\//.test(u) && !/missing/.test(u) ? `/img?u=${encodeURIComponent(u)}` : '');
 
-(async () => {
+function avatarEl(src, sym, cls = 'avatar') {
+  if (src) {
+    const im = document.createElement('img');
+    im.className = cls;
+    im.loading = 'lazy';
+    im.alt = '';
+    im.src = src;
+    im.onerror = () => im.replaceWith(avatarEl('', sym, cls));
+    return im;
+  }
+  const d = document.createElement('span');
+  d.className = cls;
+  let h = 0;
+  for (const ch of sym || '?') h = (h * 31 + ch.charCodeAt(0)) % 360;
+  d.style.background = `linear-gradient(135deg,hsl(${h},80%,55%),hsl(${(h + 60) % 360},80%,35%))`;
+  d.textContent = (sym || '?').slice(0, 2).toUpperCase();
+  return d;
+}
+
+function fmtAge(ms) {
+  const s = Math.max(0, ms / 1000);
+  if (s < 60) return Math.floor(s) + 's';
+  if (s < 3600) return Math.floor(s / 60) + 'm';
+  if (s < 86400) return Math.floor(s / 3600) + 'h';
+  if (s < 86400 * 30) return Math.floor(s / 86400) + 'd';
+  if (s < 86400 * 365) return Math.floor(s / 86400 / 30) + 'mo';
+  return Math.floor(s / 86400 / 365) + 'y';
+}
+
+function pctSpan(v) {
+  const n = +v;
+  const s = document.createElement('span');
+  s.className = 'num ' + (n > 0 ? 'up' : n < 0 ? 'down' : 'muted');
+  s.textContent = isFinite(n) && v !== null && v !== undefined ? `${n > 0 ? '+' : ''}${Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1)}%` : '—';
+  return s;
+}
+
+function friendlyError(e) {
+  if (e instanceof ApiError) {
+    if (e.status === 404) return ['Token not found', "We couldn't find that address on Solana. Double-check the contract address and try again."];
+    if (e.status === 429) return ['Too many requests', 'The trenches are busy right now. Give it a few seconds and try again.'];
+    if (e.status >= 500 || e.status === 0) return ['Replays are briefly unavailable', 'We could not reach the data provider. Please try again in a moment.'];
+  }
+  return ["Couldn't build this replay", e?.message || 'Something went wrong.'];
+}
+
+// ================================================================ routing
+
+function showView(v) {
+  $('home').hidden = v !== 'home';
+  $('replay').hidden = v !== 'replay';
+  document.querySelector('.tabs a[data-home]').classList.toggle('on', v === 'home');
+  if (v === 'home') { stopLive(); pause(); loadBoard(); }
+  window.scrollTo({ top: 0 });
+}
+
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-home]');
+  if (a) {
+    e.preventDefault();
+    history.pushState(null, '', location.pathname);
+    showView('home');
+  }
+  const h = e.target.closest('[data-how]');
+  if (h && !$('home').hidden) { e.preventDefault(); $('how').scrollIntoView({ behavior: 'smooth' }); }
+});
+
+window.addEventListener('popstate', route);
+
+function route() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('fmt') && FORMATS[q.get('fmt')]) { state.format = q.get('fmt'); segSelect('fmtSeg', 'f', state.format); }
+  if (q.get('win')) { state.win = q.get('win'); segSelect('winSeg', 'w', state.win); }
+  if (q.get('wallet') && SOL_ADDR.test(q.get('wallet'))) $('wallet').value = q.get('wallet');
+  const ca = q.get('ca');
+  if (ca && SOL_ADDR.test(ca)) openReplay(ca, { push: false });
+  else showView('home');
+}
+
+function go(ca) {
+  ca = (ca || '').trim();
+  if (!SOL_ADDR.test(ca)) { toast('That doesn’t look like a Solana address', 'err'); return; }
+  openReplay(ca, { push: true });
+}
+
+for (const [form, input] of [['navSearch', 'navQ'], ['heroSearch', 'heroQ']]) {
+  $(form).addEventListener('submit', (e) => { e.preventDefault(); go($(input).value); });
+  // Prefetch on paste: the token lookup is already in flight before the user hits Replay.
+  $(input).addEventListener('input', () => {
+    const v = $(input).value.trim();
+    if (SOL_ADDR.test(v)) { api.token(v).catch(() => {}); api.tokenPools(v).catch(() => {}); }
+  });
+}
+
+// ================================================================ board
+
+let boardKind = 'new', boardTimer = null, boardData = { new: null, trending: null };
+
+onSeg('boardSeg', 'k', (k) => { boardKind = k; renderBoard(); });
+
+function poolBaseAddr(p) { return p?.relationships?.base_token?.data?.id?.replace(/^solana_/, ''); }
+
+function rowsFrom(res) {
+  const inc = new Map((res.included || []).map((x) => [x.id, x.attributes]));
+  return (res.data || []).map((p) => {
+    const a = p.attributes;
+    const bid = p.relationships?.base_token?.data?.id;
+    const tk = inc.get(bid) || {};
+    const sym = tk.symbol || (a.name || '').split(' / ')[0];
+    return {
+      ca: poolBaseAddr(p), sym, name: tk.name || a.name, img: imgUrl(tk.image_url),
+      dex: p.relationships?.dex?.data?.id || '',
+      age: Date.now() - Date.parse(a.pool_created_at),
+      mcap: +a.market_cap_usd || +a.fdv_usd || 0, liq: +a.reserve_in_usd || 0,
+      vol1h: +a.volume_usd?.h1 || 0,
+      buys: a.transactions?.h1?.buys ?? 0, sells: a.transactions?.h1?.sells ?? 0,
+      m5: a.price_change_percentage?.m5, h1: a.price_change_percentage?.h1, h24: a.price_change_percentage?.h24,
+    };
+  }).filter((r) => r.ca);
+}
+
+async function loadBoard() {
+  clearInterval(boardTimer);
+  boardTimer = setInterval(() => { if (!$('home').hidden && !document.hidden) loadBoard(); }, 30_000);
+  if (!boardData.new) renderSkeleton();
   try {
-    const r = await fetch('/api/health');
-    const j = await r.json();
-    if (j.key) {
-      $('proxy').textContent = `API proxy ready (${j.plan} plan). Key held server-side.`;
-      $('proxy').className = 'proxy ok';
-    } else {
-      $('proxy').textContent = 'API proxy is running but has no COINGECKO_API_KEY secret yet. Demo replays still work.';
-      $('proxy').className = 'proxy warn';
-    }
+    const [n, t] = await Promise.all([api.newPools(), api.trendingPools()]);
+    boardData = { new: rowsFrom(n), trending: rowsFrom(t) };
+    $('boardUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    renderBoard();
+    renderTicker();
   } catch {
-    $('proxy').textContent = 'No API proxy found on this host. Deploy with the Cloudflare Worker (see README). Demo replays still work.';
-    $('proxy').className = 'proxy warn';
+    if (!boardData.new) {
+      $('boardRows').innerHTML = '<div class="board-empty">Couldn’t load the trenches right now. <button class="btn sm" id="boardRetry">Retry</button></div>';
+      $('boardRetry').onclick = loadBoard;
+    }
   }
-})();
-
-// ---------------------------------------------------------------- data loading
-
-function poolBaseAddr(pool) {
-  return pool.relationships?.base_token?.data?.id?.replace(/^solana_/, '');
 }
 
-async function loadReal(ca, windowKey, maxTrades) {
-  clearLog();
-  log(`Looking up ${shortAddr(ca, 6)} on Solana…`);
-  let token = null;
-  try {
-    token = (await api.token(ca)).data;
-  } catch (e) {
-    if (!(e instanceof ApiError && e.status === 404)) throw e;
-    // Maybe it's a pool address.
-    log('Not a token address; trying it as a pool address…');
-    const p = (await api.pool(ca)).data;
-    ca = poolBaseAddr(p);
-    if (!ca) throw new Error('Could not resolve that address to a Solana token or pool.');
-    token = (await api.token(ca)).data;
+function renderSkeleton() {
+  const rows = $('boardRows');
+  rows.textContent = '';
+  for (let i = 0; i < 8; i++) {
+    const r = document.createElement('div');
+    r.className = 'tr';
+    r.innerHTML = '<span class="tok"><span class="avatar skel" style="width:34px;height:34px;border-radius:50%"></span><span class="skel" style="width:110px"></span></span>' + '<span class="skel"></span>'.repeat(8) + '<span></span>';
+    for (const s of r.querySelectorAll('span.skel')) if (!s.style.width) s.style.width = '70%';
+    rows.appendChild(r);
   }
-  const ta = token.attributes;
-  const meta = {
-    address: ca,
-    symbol: ta.symbol,
-    name: ta.name,
-    image: ta.image_url,
-    supply: +ta.normalized_total_supply || 0,
-  };
-  log(`Token: ${ta.name} ($${ta.symbol})`);
+}
 
-  const poolsRes = await api.tokenPools(ca);
-  const pools = poolsRes.data || [];
-  if (!pools.length) throw new Error('No pools found for this token.');
-  const mine = pools.filter((p) => poolBaseAddr(p) === ca);
-  const top = mine[0] || pools[0];
-  const created = pools.map((p) => Date.parse(p.attributes.pool_created_at)).filter(isFinite);
-  meta.launchAt = created.length ? Math.min(...created) : Date.now() - 86_400_000;
-  meta.pool = top.attributes.address;
-  meta.dex = top.relationships?.dex?.data?.id || '';
-  log(`${pools.length} pool(s). Main: ${shortAddr(meta.pool, 5)} on ${meta.dex}. First pool created ${new Date(meta.launchAt).toISOString().slice(0, 16).replace('T', ' ')} UTC.`);
+function renderBoard() {
+  let list;
+  if (boardKind === 'dumping') {
+    const seen = new Set();
+    list = [...(boardData.new || []), ...(boardData.trending || [])]
+      .filter((r) => (seen.has(r.ca) ? false : seen.add(r.ca)) && +r.h24 < -30)
+      .sort((a, b) => +a.h24 - +b.h24);
+  } else list = boardData[boardKind] || [];
+  const rows = $('boardRows');
+  rows.textContent = '';
+  if (!list.length) { rows.innerHTML = '<div class="board-empty">Nothing here right now. The trenches are quiet.</div>'; return; }
+  for (const r of list.slice(0, 20)) {
+    const el = document.createElement('div');
+    el.className = 'tr row';
+    const tok = document.createElement('span');
+    tok.className = 'tok';
+    tok.appendChild(avatarEl(r.img, r.sym));
+    const tt = document.createElement('span');
+    tt.className = 'tok-t';
+    tt.innerHTML = '<span class="tok-s"></span><span class="tok-n"></span>';
+    tt.firstChild.textContent = r.sym;
+    if (r.dex) { const d = document.createElement('span'); d.className = 'dex'; d.textContent = r.dex.replace(/[-_]/g, ' ').slice(0, 10); tt.firstChild.appendChild(d); }
+    tt.lastChild.textContent = r.name;
+    tok.appendChild(tt);
+    el.appendChild(tok);
+    const cell = (txt, cls = 'num') => { const s = document.createElement('span'); s.className = cls; s.textContent = txt; el.appendChild(s); return s; };
+    cell(fmtAge(r.age), 'age');
+    cell(fmtUsd(r.mcap));
+    cell(fmtUsd(r.liq));
+    cell(fmtUsd(r.vol1h), 'num hide-sm');
+    const tx = cell('', 'txn hide-sm');
+    tx.innerHTML = `<span class="up">${r.buys}</span> / <span class="down">${r.sells}</span>`;
+    el.appendChild(pctSpan(r.m5));
+    el.appendChild(pctSpan(r.h1));
+    const p24 = pctSpan(r.h24); p24.classList.add('hide-sm'); el.appendChild(p24);
+    const b = document.createElement('button');
+    b.className = 'replay-pill';
+    b.textContent = '▶ Replay';
+    el.appendChild(b);
+    el.onclick = () => {
+      state.win = boardKind === 'new' ? 'auto' : 'R24h';
+      segSelect('winSeg', 'w', state.win);
+      go(r.ca);
+    };
+    rows.appendChild(el);
+  }
+}
 
-  const { from, to } = windowRange(windowKey, meta.launchAt);
-  meta.from = from; meta.to = to;
-  log(`Fetching every trade from ${iso(from)} to ${iso(to)} (${fmtDur(to - from)}) across all pools…`);
-
-  let items = [];
-  try {
-    const r = await fetchTradesChrono(api, ca, from, to, {
-      maxTrades,
-      onProgress: (p) => { $('progress').textContent = `${p.trades.toLocaleString()} trades · ${p.calls} calls · covered to ${iso(p.until)}`; },
-    });
-    items = r.items;
-    meta.truncated = r.truncated;
-    if (r.truncated) {
-      meta.to = r.completeUntil;
-      log(`Trade cap reached: replay covers ${iso(from)} → ${iso(r.completeUntil)}. Raise the cap or shorten the window for more.`, 'warn');
+function renderTicker() {
+  const list = (boardData.trending || []).slice(0, 16);
+  if (!list.length) return;
+  const track = $('tickerTrack');
+  track.textContent = '';
+  for (let pass = 0; pass < 2; pass++) {
+    for (const r of list) {
+      const t = document.createElement('span');
+      t.className = 'tk';
+      t.appendChild(avatarEl(r.img, r.sym));
+      t.appendChild(document.createTextNode(r.sym));
+      const p = pctSpan(r.h24); p.classList.add('pct'); t.appendChild(p);
+      t.onclick = () => go(r.ca);
+      track.appendChild(t);
     }
-    log(`${items.length.toLocaleString()} trades in ${r.calls} API calls.`);
-  } catch (e) {
-    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
-      log('Time-range trades need an Analyst plan or above. Falling back to the last 300 trades of the main pool.', 'warn');
-      items = (await api.poolTrades(meta.pool)).data || [];
-      meta.truncated = true;
-    } else throw e;
   }
-  const trades = items.map((x) => normalizeTrade(x, ca)).filter(Boolean);
+  $('ticker').hidden = false;
+}
 
-  let lp = [];
-  try {
-    lp = await fetchLiquidity(api, meta.pool);
-    log(`${lp.length} liquidity add/remove events on the main pool.`);
-  } catch (e) {
-    log(`No liquidity events (${e.status === 400 ? 'only PumpSwap and Meteora DAMM v2 pools are covered' : e.message}).`, 'dim');
+// ================================================================ loading pipeline
+
+const STEPS = 5;
+function setStep(i, extra) {
+  for (const li of $('steps').children) {
+    const s = +li.dataset.s;
+    li.classList.toggle('ok', s < i);
+    li.classList.toggle('on', s === i);
   }
+  if (extra !== undefined) $('ldTrades').textContent = extra;
+}
+function setBar(f) { $('ldBar').style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%'; }
 
-  let topTraders = [];
-  try {
-    const r = await api.topTraders(ca);
-    topTraders = r.data?.attributes?.traders || [];
-  } catch { /* optional */ }
-
-  return { meta, trades, lp, topTraders };
+function showLoader(on) {
+  $('loader').classList.toggle('done', !on);
+  $('errorState').hidden = true;
+}
+function showError(e) {
+  const [t, m] = friendlyError(e);
+  $('errTitle').textContent = t;
+  $('errMsg').textContent = m;
+  $('errorState').hidden = false;
+  $('loader').classList.add('done');
 }
 
 function windowRange(key, launchAt) {
   const now = Date.now() - 90_000;
   const H = 3600_000, D = 24 * H;
-  const dur = { '1h': H, '6h': 6 * H, '24h': D, '7d': 7 * D, '30d': 30 * D - 60_000 }[key.slice(1)];
-  if (key[0] === 'L') {
-    const from = launchAt - 60_000;
-    return { from, to: Math.min(now, from + dur) };
+  if (key === 'auto') {
+    const age = now - launchAt;
+    if (age <= 7 * D) return { from: launchAt - 60_000, to: Math.min(now, launchAt + Math.max(H, Math.min(age, D))), dense: true };
+    return { from: now - D, to: now, dense: false };
   }
-  return { from: Math.max(now - dur, launchAt - 60_000), to: now };
+  const dur = { '1h': H, '6h': 6 * H, '24h': D, '7d': 7 * D }[key.slice(1)] || D;
+  if (key[0] === 'L') return { from: launchAt - 60_000, to: Math.min(now, launchAt - 60_000 + dur), dense: true };
+  return { from: Math.max(now - dur, launchAt - 60_000), to: now, dense: false };
 }
 
-const iso = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+function fillTokenCard(meta) {
+  $('tSym').textContent = '$' + (meta.symbol || '').toUpperCase();
+  $('tName').textContent = meta.name || '';
+  $('tCaText').textContent = shortAddr(meta.address, 6);
+  const av = $('tAvatar');
+  const fresh = avatarEl(meta.img, meta.symbol, 'avatar lg');
+  fresh.id = 'tAvatar';
+  av.replaceWith(fresh);
+  const chips = $('tChips');
+  chips.textContent = '';
+  const chip = (t, cls = '') => { const c = document.createElement('span'); c.className = 'chip ' + cls; c.textContent = t; chips.appendChild(c); };
+  chip('Solana');
+  if (meta.dex) chip(meta.dex.replace(/[-_]/g, ' '));
+  if (meta.launchAt) chip(fmtAge(Date.now() - meta.launchAt) + ' old');
+  if (meta.truncated) chip('Partial window', 'warn');
+}
 
-// ---------------------------------------------------------------- build
+async function loadAvatar(meta) {
+  state.avatarImg = null;
+  renderer.setAvatar(null);
+  if (!meta.img) return;
+  const im = new Image();
+  im.crossOrigin = 'anonymous';
+  im.src = meta.img;
+  try { await im.decode(); state.avatarImg = im; renderer.setAvatar(im); } catch { /* fallback initials */ }
+}
+
+async function loadSource(ca, id) {
+  const alive = () => id === state.loadId;
+  setStep(0); setBar(0.03);
+
+  // token + pools in parallel (often already prefetched on paste)
+  let [tokRes, poolsRes] = await Promise.allSettled([api.token(ca), api.tokenPools(ca)]);
+  if (tokRes.status === 'rejected') {
+    if (!(tokRes.reason instanceof ApiError && tokRes.reason.status === 404)) throw tokRes.reason;
+    const p = (await api.pool(ca)).data; // maybe a pool address
+    const base = poolBaseAddr(p);
+    if (!base) throw tokRes.reason;
+    ca = base;
+    [tokRes, poolsRes] = await Promise.allSettled([api.token(ca), api.tokenPools(ca)]);
+    if (tokRes.status === 'rejected') throw tokRes.reason;
+  }
+  if (!alive()) return null;
+  const ta = tokRes.value.data.attributes;
+  const meta = { address: ca, symbol: ta.symbol, name: ta.name, img: imgUrl(ta.image_url), supply: +ta.normalized_total_supply || 0 };
+  fillTokenCard(meta);
+  loadAvatar(meta);
+  setStep(1); setBar(0.1);
+
+  if (poolsRes.status === 'rejected') throw poolsRes.reason;
+  const pools = poolsRes.value.data || [];
+  if (!pools.length) throw new Error('This token has no trading pools yet.');
+  const top = pools.find((p) => poolBaseAddr(p) === ca) || pools[0];
+  const created = pools.map((p) => Date.parse(p.attributes.pool_created_at)).filter(isFinite);
+  meta.launchAt = created.length ? Math.min(...created) : Date.now() - 86_400_000;
+  meta.pool = top.attributes.address;
+  meta.dex = top.relationships?.dex?.data?.id || '';
+  fillTokenCard(meta);
+
+  const { from, to, dense } = windowRange(state.win, meta.launchAt);
+  meta.from = from; meta.to = to;
+  setStep(2, ''); setBar(0.14);
+
+  // trades, liquidity events and top traders all in parallel
+  const lpP = fetchLiquidity(api, meta.pool).catch(() => []);
+  const ttP = api.topTraders(ca).then((r) => r.data?.attributes?.traders || []).catch(() => []);
+  let items;
+  try {
+    const r = await fetchTradesChrono(api, ca, from, to, {
+      maxTrades: state.depth, denseStart: dense,
+      onProgress: (p) => { if (alive()) { setStep(2, p.trades.toLocaleString()); setBar(0.14 + 0.72 * p.frac); } },
+    });
+    items = r.items;
+    meta.truncated = r.truncated;
+    if (r.truncated) meta.to = r.completeUntil;
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+      items = (await api.poolTrades(meta.pool)).data || [];
+      meta.truncated = true;
+    } else throw e;
+  }
+  if (!alive()) return null;
+  setStep(3); setBar(0.9);
+  const [lp, topTraders] = await Promise.all([lpP, ttP]);
+  const trades = items.map((x) => normalizeTrade(x, ca)).filter(Boolean);
+  if (trades.length < 2) throw new Error('Not enough trades in this window yet. Try a longer window or come back in a minute.');
+  setStep(4); setBar(1);
+  return { meta, trades, lp, topTraders };
+}
+
+async function openReplay(ca, { push = true } = {}) {
+  stopLive();
+  pause();
+  const id = ++state.loadId;
+  if (push) {
+    const u = new URL(location.href);
+    u.search = '';
+    u.searchParams.set('ca', ca);
+    history.pushState(null, '', u);
+  }
+  $('navQ').value = ca;
+  showView('replay');
+  showLoader(true);
+  resetPanels();
+  try {
+    const src = await loadSource(ca, id);
+    if (!src || id !== state.loadId) return;
+    state.source = src;
+    buildModel();
+    showModel();
+    showLoader(false);
+    play(true);
+  } catch (e) {
+    if (id !== state.loadId) return;
+    console.error(e);
+    showError(e);
+  }
+}
+
+function resetPanels() {
+  $('tSym').textContent = '—'; $('tName').textContent = 'Loading…'; $('tCaText').textContent = '—';
+  for (const k of ['sMcap', 'sAth', 'sVol', 'sTrades', 'sWallets', 'sHold']) $(k).textContent = '—';
+  $('vBadge').textContent = '—'; $('vBadge').className = 'vc-badge'; $('vRisk').style.width = '0';
+  $('vFlags').textContent = ''; $('moments').innerHTML = ''; $('momCount').textContent = '';
+  setPlayerEnabled(false);
+}
+
+// ================================================================ model + panels
 
 function buildModel({ live = false } = {}) {
   const src = state.source;
-  const format = $('format').value;
   const model = analyze({
     trades: src.trades.map((t) => ({ ...t })),
-    lp: src.lp,
-    meta: src.meta,
+    lp: src.lp, meta: src.meta,
     userWallet: $('wallet').value.trim(),
     topTraders: src.topTraders || [],
-    candles: CANDLES[format],
+    candles: CANDLES[state.format],
   });
   model.liveFlash = state.model?.liveFlash || new Map();
   state.model = model;
-  renderer.setModel(model, { format, live });
+  renderer.setModel(model, { format: state.format, live });
+  renderer.setAvatar(state.avatarImg);
+  $('canvas').className = state.format;
   return model;
 }
 
 function showModel() {
   const m = state.model;
-  state.c = live() ? 0 : CLIP.intro + CLIP.body * 0.0;
-  renderer.draw(state.c, { snap: true });
-  enablePlayer(true);
-  $('scrub').max = CLIP.total;
-  $('verdict').textContent = JSON.stringify(verdictJson(m), null, 2);
+  fillTokenCard(m.meta);
+  const st = m.stats;
+  $('sMcap').textContent = m.supply ? fmtUsd(st.lastMcap) : fmtUsd(m.last, true);
+  $('sAth').textContent = m.supply ? fmtUsd(st.athMcap) : fmtUsd(m.ath, true);
+  $('sVol').textContent = fmtUsd(st.volumeUsd);
+  $('sTrades').textContent = st.trades.toLocaleString();
+  $('sWallets').textContent = st.wallets.toLocaleString();
+  $('sHold').textContent = fmtPct(st.neverSoldPct);
+
+  const vb = $('vBadge');
+  vb.textContent = m.verdict;
+  vb.className = 'vc-badge ' + m.verdict.split(' ')[0].toLowerCase();
+  $('vRisk').style.width = m.risk + '%';
+  $('vRisk').style.backgroundPosition = `${-m.risk * 2}px 0`;
+  $('vRiskTxt').textContent = `Risk ${m.risk}/100`;
+  const fl = $('vFlags');
+  fl.textContent = '';
+  const items = m.flags.length ? m.flags : [{ severity: 'ok', detail: 'No major red flags in this window' }];
+  for (const f of items) {
+    const li = document.createElement('li');
+    li.className = f.severity;
+    li.textContent = f.detail;
+    fl.appendChild(li);
+  }
+
   const list = $('moments');
   list.textContent = '';
   for (const c of renderer.captions) {
     const li = document.createElement('li');
-    li.innerHTML = `<button class="link" data-t="${c.start}">${fmtClip(c.start)}</button> <span class="k k-${c.kind}">${c.kind.replace('_', ' ')}</span> `;
-    li.appendChild(document.createTextNode(c.text));
+    li.dataset.t = c.start;
+    li.innerHTML = `<time>${fmtClip(c.start)}</time><div><span class="k k-${c.kind}">${labelFor(c.kind)}</span></div>`;
+    li.lastChild.appendChild(document.createTextNode(c.text));
     list.appendChild(li);
   }
-  if (!renderer.captions.length) list.innerHTML = '<li class="dim">No standout moments detected in this window.</li>';
-  $('summary').textContent = `${m.verdict} · risk ${m.risk}/100 · ${m.n.toLocaleString()} trades · ${m.wallets.length.toLocaleString()} wallets · ${fmtUsd(m.stats.volumeUsd)} volume`;
-  $('summary').className = 'summary v-' + m.verdict.split(' ')[0].toLowerCase();
-  history.replaceState(null, '', urlFor(m));
-  play();
-}
+  if (!renderer.captions.length) list.innerHTML = '<li class="empty">A quiet window: no standout moments.</li>';
+  $('momCount').textContent = renderer.captions.length ? `${renderer.captions.length} in this clip` : '';
 
-const live = () => !!state.stopLive;
-
-function urlFor(m) {
-  const u = new URL(location.href);
-  u.search = '';
-  if (m.meta.simulated) u.searchParams.set('demo', m.meta.symbol === 'RUGGY' ? 'rug' : 'runner');
-  else { u.searchParams.set('ca', m.meta.address); u.searchParams.set('win', $('window').value); }
-  if ($('wallet').value.trim() && !m.meta.simulated) u.searchParams.set('wallet', $('wallet').value.trim());
-  if ($('format').value !== 'vertical') u.searchParams.set('fmt', $('format').value);
-  return u.toString();
-}
-
-async function build() {
-  stopLive();
-  const ca = $('ca').value.trim();
-  if (!SOL_ADDR.test(ca)) { clearLog(); log('Paste a Solana token (or pool) address: 32–44 base58 characters.', 'err'); return; }
-  const w = $('wallet').value.trim();
-  if (w && !SOL_ADDR.test(w)) { log('That wallet address does not look like a Solana address.', 'err'); return; }
-  busy(true);
-  $('progress').textContent = '';
-  try {
-    state.source = await loadReal(ca, $('window').value, +$('cap').value);
-    buildModel();
-    if (w && !state.model.user) log('Your wallet has no trades in this window.', 'warn');
-    log(`Replay ready: ${state.model.verdict}.`, 'ok');
-    showModel();
-  } catch (e) {
-    log(e.message || String(e), 'err');
-    console.error(e);
-  } finally {
-    busy(false);
+  const u = m.userStats;
+  $('youStats').hidden = !u;
+  if (u) {
+    $('yIn').textContent = fmtUsd(u.buyUsd);
+    $('yOut').textContent = fmtUsd(u.sellUsd);
+    $('yHeld').textContent = fmtUsd(u.heldUsd);
+    $('yPnl').textContent = (u.pnlUsd >= 0 ? '+' : '') + fmtUsd(u.pnlUsd);
+    $('yPnl').className = u.pnlUsd >= 0 ? 'up' : 'down';
+    $('youHint').textContent = 'Your entries and exits are drawn on the clip in blue.';
+  } else {
+    $('youHint').textContent = $('wallet').value.trim()
+      ? 'No trades from this wallet in the replay window.'
+      : 'Connect your wallet to draw your entries and exits on the clip.';
   }
+
+  setPlayerEnabled(true);
+  $('liveBtn').disabled = !m.meta.pool;
+  renderer.draw(state.c, { snap: true });
 }
 
-function loadDemo(kind) {
-  stopLive();
-  clearLog();
-  const d = demoScenario(kind);
-  state.source = { meta: d.meta, trades: d.trades, lp: d.lp, topTraders: [] };
-  if (!$('wallet').value.trim() || !SOL_ADDR.test($('wallet').value.trim())) $('wallet').value = d.sampleWallet;
-  log(`SIMULATED ${kind} scenario loaded (${d.trades.length} synthetic trades). Not real onchain data.`, 'warn');
-  log(`Wallet field set to a simulated trader so you can see "Replay my trade".`, 'dim');
-  buildModel();
-  showModel();
+const labelFor = (k) => ({ snipers: 'Snipers', ath: 'All-time high', dump: 'Dump', exit: 'Exit', crash: 'Crash', lp_remove: 'Liquidity pulled', lp_add: 'Liquidity added', cluster: 'Bundle', you: 'You' }[k] || k);
+
+function setPlayerEnabled(on) {
+  for (const id of ['play', 'scrub', 'shareBtn', 'saveBtn', 'liveBtn', 'jsonBtn']) $(id).disabled = !on;
 }
 
-// ---------------------------------------------------------------- playback
+// ================================================================ playback
 
 let lastTs = 0;
 function frame(ts) {
   const dt = lastTs ? Math.min(0.1, (ts - lastTs) / 1000) : 0;
   lastTs = ts;
-  if (state.model) {
-    if (live()) {
-      renderer.draw(0);
-    } else if (state.playing) {
+  if (state.model && !$('replay').hidden) {
+    if (state.stopLive) renderer.draw(0);
+    else if (state.playing) {
       state.c += dt;
-      if (state.c >= CLIP.total) {
-        state.c = CLIP.total;
-        if (state.recording) finishRecording();
-        state.playing = false;
-        $('play').textContent = '▶ Replay';
-      }
+      if (state.c >= CLIP.total) { state.c = CLIP.total; pause(); }
       renderer.draw(state.c);
-      $('scrub').value = state.c;
-      $('clock').textContent = `${fmtClip(state.c)} / ${fmtClip(CLIP.total)}`;
+      syncPlayer();
     }
   }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-function play() {
-  if (state.c >= CLIP.total - 0.05) { state.c = 0; renderer.draw(0, { snap: true }); }
+function syncPlayer() {
+  $('scrub').value = state.c;
+  $('clock').textContent = fmtClip(state.c);
+  let cur = null;
+  for (const li of $('moments').children) if (li.dataset.t && +li.dataset.t <= state.c) cur = li;
+  for (const li of $('moments').children) li.classList.toggle('on', li === cur);
+}
+
+function play(fromStart = false) {
+  if (!state.model) return;
+  if (fromStart || state.c >= CLIP.total - 0.05) { state.c = 0; renderer.draw(0, { snap: true }); }
   state.playing = true;
-  $('play').textContent = '❚❚ Pause';
+  $('playIco').setAttribute('d', 'M7 5h4v14H7zM13 5h4v14h-4z');
 }
 function pause() {
   state.playing = false;
-  $('play').textContent = '▶ Play';
+  $('playIco').setAttribute('d', 'M8 5l11 7-11 7z');
 }
 
 $('play').onclick = () => (state.playing ? pause() : play());
-$('scrub').oninput = () => {
-  if (state.recording) return;
-  pause();
-  state.c = +$('scrub').value;
-  renderer.draw(state.c, { snap: true });
-  $('clock').textContent = `${fmtClip(state.c)} / ${fmtClip(CLIP.total)}`;
-};
+$('scrub').oninput = () => { pause(); state.c = +$('scrub').value; renderer.draw(state.c, { snap: true }); syncPlayer(); };
 $('moments').onclick = (e) => {
-  const t = e.target.closest('[data-t]');
-  if (!t || state.recording) return;
-  state.c = +t.dataset.t + 0.3;
+  const li = e.target.closest('li[data-t]');
+  if (!li) return;
+  state.c = +li.dataset.t + 0.35;
   renderer.draw(state.c, { snap: true });
+  syncPlayer();
   pause();
 };
-$('format').onchange = () => { if (state.source) { buildModel({ live: live() }); showModel(); } };
+$('canvas').onclick = () => (state.playing ? pause() : play());
 
-// ---------------------------------------------------------------- export
+onSeg('fmtSeg', 'f', (f) => {
+  state.format = f;
+  if (state.source) { buildModel({ live: !!state.stopLive }); showModel(); }
+  updateUrl();
+});
+onSeg('winSeg', 'w', (w) => { state.win = w; updateUrl(); if (state.source) openReplay(state.source.meta.address, { push: false }); });
+onSeg('depthSeg', 'd', (d) => { state.depth = +d; if (state.source) openReplay(state.source.meta.address, { push: false }); });
 
-let recorder = null, chunks = [];
-function pickMime() {
-  const opts = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
-  return opts.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+function updateUrl() {
+  if (!state.source) return;
+  history.replaceState(null, '', shareUrl());
 }
 
-$('record').onclick = () => {
-  if (!window.MediaRecorder) { log('This browser cannot record canvas video. Try Chrome, Edge or Firefox.', 'err'); return; }
-  const mime = pickMime();
-  const stream = $('canvas').captureStream(30);
-  recorder = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: 10_000_000 });
-  chunks = [];
-  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  recorder.onstop = () => {
-    const type = recorder.mimeType || 'video/webm';
-    const blob = new Blob(chunks, { type });
-    const ext = type.includes('mp4') ? 'mp4' : 'webm';
-    download(blob, `trench-replay-${fileStem()}.${ext}`);
-    log(`Saved ${ext.toUpperCase()} (${(blob.size / 1e6).toFixed(1)} MB). Upload it to X, TikTok or Telegram.`, 'ok');
-    $('record').textContent = '● Record 30s clip';
-    $('record').disabled = false;
-  };
-  state.c = 0;
-  renderer.draw(0, { snap: true });
-  state.recording = true;
-  $('record').textContent = 'Recording… keep this tab visible';
-  $('record').disabled = true;
-  recorder.start(250);
-  state.playing = true;
+function shareUrl() {
+  const u = new URL(location.origin + location.pathname);
+  u.searchParams.set('ca', state.source.meta.address);
+  if (state.win !== 'auto') u.searchParams.set('win', state.win);
+  if (state.format !== 'vertical') u.searchParams.set('fmt', state.format);
+  const w = $('wallet').value.trim();
+  if (w && state.model?.user) u.searchParams.set('wallet', w);
+  return u.toString();
+}
+
+$('tCa').onclick = async () => {
+  if (!state.source) return;
+  await navigator.clipboard.writeText(state.source.meta.address);
+  toast('Contract address copied', 'ok');
+};
+$('jsonBtn').onclick = async () => {
+  await navigator.clipboard.writeText(JSON.stringify(verdictJson(state.model), null, 2));
+  toast('Verdict JSON copied', 'ok');
 };
 
-function finishRecording() {
-  state.recording = false;
-  setTimeout(() => recorder?.state === 'recording' && recorder.stop(), 300);
+// ================================================================ wallet
+
+function setWallet(pk) {
+  $('wallet').value = pk || '';
+  $('walletBtn').classList.toggle('on', !!pk);
+  $('walletLabel').textContent = pk ? shortAddr(pk, 4) : 'Connect wallet';
+  if (state.source && !state.stopLive) { buildModel(); showModel(); updateUrl(); }
 }
 
-$('thumb').onclick = () => {
-  const keep = state.c;
-  renderer.draw(CLIP.total - 0.01, { snap: true });
-  $('canvas').toBlob((b) => {
-    download(b, `trench-replay-${fileStem()}.png`);
-    renderer.draw(keep, { snap: true });
-  }, 'image/png');
+async function connectWallet() {
+  const p = window.phantom?.solana || (window.solana?.isPhantom ? window.solana : null) || window.solflare || window.backpack;
+  if (!p) { toast('No Solana wallet found. Install Phantom to connect.', 'err'); window.open('https://phantom.app/', '_blank', 'noopener'); return; }
+  try {
+    const r = await p.connect();
+    const pk = (r?.publicKey || p.publicKey).toString();
+    localStorage.setItem('tr_wallet', pk);
+    setWallet(pk);
+    toast('Wallet connected', 'ok');
+  } catch { /* user cancelled */ }
+}
+
+$('walletBtn').onclick = () => {
+  if ($('walletBtn').classList.contains('on')) {
+    localStorage.removeItem('tr_wallet');
+    window.phantom?.solana?.disconnect?.();
+    setWallet('');
+    toast('Wallet disconnected');
+  } else connectWallet();
 };
-
-function fileStem() {
-  const m = state.model;
-  return `${(m.meta.symbol || 'token').toLowerCase().replace(/[^a-z0-9]/g, '')}-${$('format').value}`;
+$('youConnect').onclick = connectWallet;
+$('wallet').onchange = () => {
+  const v = $('wallet').value.trim();
+  if (v && !SOL_ADDR.test(v)) { toast('That doesn’t look like a Solana wallet', 'err'); return; }
+  setWallet(v);
+};
+{
+  const saved = localStorage.getItem('tr_wallet');
+  if (saved && SOL_ADDR.test(saved)) { $('wallet').value = saved; $('walletBtn').classList.add('on'); $('walletLabel').textContent = shortAddr(saved, 4); }
 }
 
-function download(blob, name) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-}
+// ================================================================ live
 
-function captionText() {
-  const m = state.model;
-  const top = [...m.events].sort((a, b) => b.sev - a.sev).slice(0, 3).map((e) => '• ' + e.text).join('\n');
-  return `$${(m.meta.symbol || '').toUpperCase()} instant replay: ${m.verdict}\n${top}\n\n${m.meta.simulated ? '(simulated demo)' : urlFor(m)}\n#TrenchReplay #Solana`;
-}
-
-$('copyCaption').onclick = async () => { await navigator.clipboard.writeText(captionText()); log('Post caption copied.', 'ok'); };
-$('shareX').onclick = () => window.open('https://x.com/intent/post?text=' + encodeURIComponent(captionText()), '_blank', 'noopener');
-$('shareTg').onclick = () => window.open('https://t.me/share/url?url=' + encodeURIComponent(urlFor(state.model)) + '&text=' + encodeURIComponent(captionText()), '_blank', 'noopener');
-$('verdictCopy').onclick = async () => { await navigator.clipboard.writeText($('verdict').textContent); log('Verdict JSON copied.', 'ok'); };
-$('verdictDl').onclick = () => download(new Blob([$('verdict').textContent], { type: 'application/json' }), `verdict-${fileStem()}.json`);
-
-// ---------------------------------------------------------------- live mode
-
-$('live').onclick = () => (live() ? stopLive() : startLive());
+$('liveBtn').onclick = () => (state.stopLive ? stopLive() : startLive());
 
 function startLive() {
   const src = state.source;
   if (!src?.meta.pool) return;
   pause();
   const seen = new Set(src.trades.map((t) => t.id));
-  log(`Connecting to live trades for pool ${shortAddr(src.meta.pool, 5)}…`);
+  let warned = false;
   state.stopLive = openTradeStream({
     pool: src.meta.pool,
     onStatus: (s) => {
-      log('Live: ' + s, s.startsWith('error') || s === 'closed' ? 'warn' : 'dim');
-      if (s === 'closed' && state.stopLive) stopLive();
+      if (s === 'subscribed') toast('Live: new trades will appear as they happen', 'ok');
+      if ((s === 'closed' || s.startsWith('error')) && state.stopLive && !warned) { warned = true; toast('Live feed disconnected', 'err'); stopLive(); }
     },
     onTrade: (t) => {
       if (seen.has(t.id)) return;
       seen.add(t.id);
       src.trades.push(t);
       state.model?.liveFlash.set(t.wallet, performance.now());
-      $('progress').textContent = `LIVE · ${src.trades.length.toLocaleString()} trades`;
     },
   });
-  state.liveTimer = setInterval(() => {
-    try { buildModel({ live: true }); } catch { /* not enough trades yet */ }
-  }, 1500);
+  state.liveTimer = setInterval(() => { try { buildModel({ live: true }); showStatsOnly(); } catch { /* */ } }, 1500);
   buildModel({ live: true });
-  $('live').textContent = '■ Stop live';
-  $('live').classList.add('on');
+  $('liveBtn').classList.add('on');
+  $('liveBtn').lastChild.textContent = 'Live';
+}
+
+function showStatsOnly() {
+  const m = state.model, st = m.stats;
+  $('sMcap').textContent = m.supply ? fmtUsd(st.lastMcap) : fmtUsd(m.last, true);
+  $('sVol').textContent = fmtUsd(st.volumeUsd);
+  $('sTrades').textContent = st.trades.toLocaleString();
+  $('sWallets').textContent = st.wallets.toLocaleString();
 }
 
 function stopLive() {
@@ -413,68 +675,225 @@ function stopLive() {
   state.stopLive = null;
   s();
   clearInterval(state.liveTimer);
-  $('live').textContent = '◉ Go live';
-  $('live').classList.remove('on');
+  $('liveBtn').classList.remove('on');
   if (state.source) { buildModel(); showModel(); }
 }
 
-// ---------------------------------------------------------------- wallet + discovery
+// ================================================================ share sheet
 
-$('phantom').onclick = async () => {
-  const p = window.phantom?.solana || (window.solana?.isPhantom ? window.solana : null) || window.solflare;
-  if (!p) { window.open('https://phantom.app/', '_blank', 'noopener'); return; }
-  try {
-    const r = await p.connect();
-    const pk = (r?.publicKey || p.publicKey).toString();
-    $('wallet').value = pk;
-    log(`Connected wallet ${shortAddr(pk, 5)}. Your entries and exits will be drawn on the clip.`, 'ok');
-    if (state.source) { buildModel(); showModel(); }
-  } catch (e) {
-    log('Wallet connection cancelled.', 'dim');
+const sheet = $('shareSheet');
+let rec = null; // active recording {recorder, renderer, raf, cancelled}
+let sheetTab = 'video';
+
+$('shareBtn').onclick = () => openSheet('video');
+$('saveBtn').onclick = () => openSheet('video');
+$('sheetClose').onclick = () => sheet.close();
+sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
+sheet.addEventListener('close', () => { cancelRecording(); $('previewVideo').pause(); });
+onSeg('sheetTabs', 't', (t) => showSheetTab(t));
+
+function clipKey() {
+  const m = state.model;
+  return [m.meta.address, m.T0, m.T1, m.n, state.format, m.user?.addr || ''].join('|');
+}
+
+function captionText() {
+  const m = state.model;
+  const sym = (m.meta.symbol || '').toUpperCase();
+  const top = [...m.events].sort((a, b) => b.sev - a.sev).slice(0, 3).map((e) => '• ' + e.text).join('\n');
+  const you = m.userStats ? `\nMy trade: ${m.userStats.pnlUsd >= 0 ? '+' : ''}${fmtUsd(m.userStats.pnlUsd)}` : '';
+  return `$${sym} instant replay: ${m.verdict}\n${top}${you}\n\nWatch it: ${shareUrl()}\n#JEETS #Solana`;
+}
+
+function openSheet(tab) {
+  if (!state.model) return;
+  pause();
+  $('caption').value = captionText();
+  $('preview').className = 'preview ' + state.format;
+  sheet.showModal();
+  sheetTab = tab;
+  segSelect('sheetTabs', 't', tab);
+  showSheetTab(tab);
+}
+
+function showSheetTab(t) {
+  sheetTab = t;
+  const v = $('previewVideo'), im = $('previewImg'), cv = $('recCanvas');
+  if (t === 'image') {
+    v.pause(); v.hidden = true; cv.hidden = true;
+    im.hidden = false;
+    $('recBadge').hidden = true;
+    $('recProg').hidden = true;
+    $('recHint').textContent = 'The end card: verdict, peak and key stats. Great as a reply or thumbnail.';
+    makeImage();
+    setShareEnabled(true);
+    return;
   }
-};
-
-$('wallet').onchange = () => { if (state.source && !live()) { buildModel(); showModel(); } };
-
-async function loadList(kind) {
-  const box = $('discover');
-  box.innerHTML = '<div class="dim">Loading…</div>';
-  try {
-    const r = kind === 'trending' ? await api.trendingPools() : await api.newPools();
-    box.textContent = '';
-    for (const p of (r.data || []).slice(0, 20)) {
-      const a = p.attributes;
-      const base = poolBaseAddr(p);
-      const b = document.createElement('button');
-      b.className = 'pick';
-      const ch = +a.price_change_percentage?.h24 || 0;
-      b.innerHTML = `<span class="nm"></span><span class="${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '+' : ''}${ch.toFixed(0)}%</span><span class="dim">${fmtUsd(+a.fdv_usd || +a.reserve_in_usd || 0)}</span>`;
-      b.querySelector('.nm').textContent = a.name;
-      b.onclick = () => { $('ca').value = base; $('window').value = kind === 'new' ? 'L6h' : 'R24h'; build(); };
-      box.appendChild(b);
-    }
-  } catch (e) {
-    box.innerHTML = '';
-    const d = document.createElement('div');
-    d.className = 'dim';
-    d.textContent = 'Could not load list: ' + e.message;
-    box.appendChild(d);
+  im.hidden = true;
+  const cached = state.clips.get(clipKey());
+  if (cached) {
+    cv.hidden = true;
+    v.hidden = false;
+    if (v.src !== cached.url) v.src = cached.url;
+    v.play().catch(() => {});
+    $('recBadge').hidden = true;
+    $('recProg').hidden = true;
+    $('recHint').textContent = `30-second ${FORMATS[state.format].label.split(' ')[0]} clip, ${(cached.blob.size / 1e6).toFixed(1)} MB.`;
+    setShareEnabled(true);
+  } else {
+    v.hidden = true;
+    cv.hidden = false;
+    startRecording();
   }
 }
-$('trending').onclick = () => loadList('trending');
-$('newpools').onclick = () => loadList('new');
 
-$('build').onclick = build;
-$('ca').onkeydown = (e) => { if (e.key === 'Enter') build(); };
-$('demoRug').onclick = () => loadDemo('rug');
-$('demoRunner').onclick = () => loadDemo('runner');
+function setShareEnabled(on) {
+  for (const id of ['shNative', 'shSave']) $(id).disabled = !on;
+}
 
-// ---------------------------------------------------------------- deep links
+function pickMime() {
+  const opts = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  return opts.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+}
 
-enablePlayer(false);
-const q = new URLSearchParams(location.search);
-if (q.get('fmt') && FORMATS[q.get('fmt')]) $('format').value = q.get('fmt');
-if (q.get('win')) $('window').value = q.get('win');
-if (q.get('wallet')) $('wallet').value = q.get('wallet');
-if (q.get('ca')) { $('ca').value = q.get('ca'); build(); }
-else if (q.get('demo')) loadDemo(q.get('demo') === 'runner' ? 'runner' : 'rug');
+function startRecording() {
+  if (rec) return;
+  setShareEnabled(false);
+  $('recBadge').hidden = false;
+  $('recBadge').className = 'rec-badge';
+  $('recTxt').textContent = 'Rendering your clip…';
+  $('recProg').hidden = false;
+  $('recBar').style.width = '0';
+  $('recHint').textContent = 'Rendering in real time. Keep this tab open, it takes about 30 seconds. Image is ready now.';
+
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+    $('recTxt').textContent = 'Video not supported in this browser';
+    $('recHint').textContent = 'Your browser can’t record video. Use the Image tab, or open JEETS in Chrome or Safari.';
+    return;
+  }
+  const cv = $('recCanvas');
+  const r = new Renderer(cv);
+  r.brand = renderer.brand;
+  r.setModel(state.model, { format: state.format });
+  r.setAvatar(state.avatarImg);
+  r.draw(0, { snap: true });
+  const key = clipKey();
+  const mime = pickMime();
+  const recorder = new MediaRecorder(cv.captureStream(30), { mimeType: mime || undefined, videoBitsPerSecond: 10_000_000 });
+  const chunks = [];
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const job = { recorder, cancelled: false, raf: 0 };
+  rec = job;
+  recorder.onstop = () => {
+    if (job.cancelled) return;
+    const type = recorder.mimeType || 'video/webm';
+    const blob = new Blob(chunks, { type });
+    const prev = state.clips.get(key);
+    if (prev) URL.revokeObjectURL(prev.url);
+    state.clips.set(key, { blob, url: URL.createObjectURL(blob), type });
+    rec = null;
+    if (sheet.open && sheetTab === 'video') showSheetTab('video');
+  };
+  recorder.start(250);
+  const t0 = performance.now();
+  const step = () => {
+    if (job.cancelled) return;
+    const c = (performance.now() - t0) / 1000;
+    r.draw(Math.min(c, CLIP.total));
+    $('recBar').style.width = Math.min(100, (c / CLIP.total) * 100) + '%';
+    $('recTxt').textContent = `Rendering your clip… ${Math.min(99, Math.floor((c / CLIP.total) * 100))}%`;
+    if (c >= CLIP.total + 0.25) { recorder.stop(); return; }
+    job.raf = requestAnimationFrame(step);
+  };
+  job.raf = requestAnimationFrame(step);
+}
+
+function cancelRecording() {
+  if (!rec) return;
+  rec.cancelled = true;
+  cancelAnimationFrame(rec.raf);
+  try { rec.recorder.stop(); } catch { /* */ }
+  rec = null;
+}
+
+let imageBlob = null, imageKey = '';
+function makeImage() {
+  const key = clipKey();
+  if (imageBlob && imageKey === key) { showImage(); return Promise.resolve(imageBlob); }
+  return new Promise((resolve) => {
+    const cv = document.createElement('canvas');
+    const r = new Renderer(cv);
+    r.brand = renderer.brand;
+    r.setModel(state.model, { format: state.format });
+    r.setAvatar(state.avatarImg);
+    r.draw(CLIP.total - 0.01, { snap: true });
+    cv.toBlob((b) => { imageBlob = b; imageKey = key; showImage(); resolve(b); }, 'image/png');
+  });
+}
+function showImage() {
+  const im = $('previewImg');
+  if (im.dataset.key !== imageKey) {
+    if (im.src.startsWith('blob:')) URL.revokeObjectURL(im.src);
+    im.src = URL.createObjectURL(imageBlob);
+    im.dataset.key = imageKey;
+  }
+}
+
+function currentFile() {
+  const m = state.model;
+  const stem = `jeets-${(m.meta.symbol || 'token').toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+  if (sheetTab === 'image') return imageBlob ? new File([imageBlob], stem + '.png', { type: 'image/png' }) : null;
+  const c = state.clips.get(clipKey());
+  if (!c) return null;
+  const ext = c.type.includes('mp4') ? 'mp4' : 'webm';
+  return new File([c.blob], `${stem}.${ext}`, { type: c.type.split(';')[0] });
+}
+
+function download(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+
+$('shSave').onclick = () => {
+  const f = currentFile();
+  if (!f) return;
+  download(f);
+  toast(sheetTab === 'image' ? 'Image saved' : 'Clip saved. Post it anywhere', 'ok');
+};
+
+$('shNative').onclick = async () => {
+  const f = currentFile();
+  const text = $('caption').value;
+  if (f && navigator.canShare?.({ files: [f] })) {
+    try { await navigator.share({ files: [f], text, title: 'JEETS' }); } catch { /* cancelled */ }
+    return;
+  }
+  if (navigator.share) {
+    try { await navigator.share({ text, url: shareUrl(), title: 'JEETS' }); return; } catch { return; }
+  }
+  if (f) download(f);
+  await navigator.clipboard.writeText(text);
+  toast('Saved the file and copied your post text', 'ok');
+};
+
+$('shX').onclick = () => {
+  const f = currentFile();
+  if (f) { download(f); toast('Clip saved. Attach it to your post', 'ok'); }
+  window.open('https://x.com/intent/post?text=' + encodeURIComponent($('caption').value), '_blank', 'noopener');
+};
+$('shTg').onclick = () => {
+  const text = $('caption').value.replace(shareUrl(), '').trim();
+  window.open('https://t.me/share/url?url=' + encodeURIComponent(shareUrl()) + '&text=' + encodeURIComponent(text), '_blank', 'noopener');
+};
+$('shLink').onclick = async () => { await navigator.clipboard.writeText(shareUrl()); toast('Replay link copied', 'ok'); };
+$('shCopy').onclick = async () => { await navigator.clipboard.writeText($('caption').value); toast('Post text copied', 'ok'); };
+
+// ================================================================ boot
+
+document.fonts?.ready.then(() => { if (state.model) renderer.draw(state.c, { snap: true }); });
+setPlayerEnabled(false);
+route();

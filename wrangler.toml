@@ -1,4 +1,4 @@
-name = "trench-replay"
+name = "jeets-bid"
 main = "worker/index.js"
 compatibility_date = "2026-11-01"
 
@@ -6,14 +6,18 @@ compatibility_date = "2026-11-01"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/ws"]
+run_worker_first = ["/api/*", "/ws", "/img"]
+
+# Serve on the jeets.bid domain (the zone must be on the same Cloudflare account).
+routes = [
+  { pattern = "jeets.bid", custom_domain = true },
+]
 
 [vars]
 # "pro" (Analyst/Lite/Pro/Enterprise) or "demo".
 CG_PLAN = "pro"
-# Comma-separated origins allowed to use the proxy, e.g. "https://trench-replay.example.workers.dev".
-# Leave empty only while developing.
-ALLOWED_ORIGINS = ""
+# Origins allowed to use the API proxy. Add your workers.dev URL here if you use it.
+ALLOWED_ORIGINS = "https://jeets.bid,https://www.jeets.bid"
 REQUESTS_PER_MINUTE = "240"
 
 # The API key is NOT here. Set it as an encrypted secret:

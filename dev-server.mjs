@@ -28,7 +28,7 @@ const port = Number(process.env.PORT || 8787);
 http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${port}`);
   try {
-    if (url.pathname.startsWith('/api/')) {
+    if (url.pathname.startsWith('/api/') || url.pathname === '/img') {
       const r = await worker.fetch(new Request(url, { headers: req.headers }), env, null);
       res.writeHead(r.status, Object.fromEntries(r.headers));
       res.end(Buffer.from(await r.arrayBuffer()));
@@ -49,5 +49,5 @@ http.createServer(async (req, res) => {
     res.writeHead(404); res.end('Not found');
   }
 }).listen(port, () => {
-  console.log(`Trench Replay on http://localhost:${port}  (API key ${env.COINGECKO_API_KEY ? 'loaded' : 'MISSING: add it to .dev.vars'})`);
+  console.log(`jeets.bid on http://localhost:${port}  (API key ${env.COINGECKO_API_KEY ? 'loaded' : 'MISSING: add it to .dev.vars'})`);
 });
