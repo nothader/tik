@@ -40,8 +40,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .spacer { flex: 1; }
 .logo { display: flex; align-items: center; gap: 12px; margin-right: 34px; font-weight: 700; letter-spacing: .08em; font-size: 15px; }
 .logo svg { width: 34px; height: 34px; stroke: none; }
-.logo rect { fill: var(--gold); }
-.logo rect.o { fill: transparent; }
+.logo .t { fill: var(--gold); }
+.logo .b { fill: var(--ink); }
+.logo .k { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
 .links { display: flex; gap: 40px; }
 .links a { color: #a9a9a9; font-size: 15px; }
 .links a:hover, .links a.on { color: #fff; }

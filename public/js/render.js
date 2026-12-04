@@ -582,9 +582,20 @@ function drawMoney(ctx, text, x, y, font, a, b) {
 
 // The JEETS checker mark.
 function drawMark(ctx, x, y, d) {
-  const c = d / 3.3;
+  // gold tile, black candlestick, arrow heading down and out
+  const k = d / 36;
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(k, k);
   ctx.fillStyle = '#f5b800';
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) if ((i + j) % 2 === 0) ctx.fillRect(x + i * c * 1.15, y + j * c * 1.15, c, c);
+  roundRect(ctx, 0, 0, 36, 36, 9); ctx.fill();
+  ctx.fillStyle = ctx.strokeStyle = '#0b0b0b';
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.moveTo(12, 6.5); ctx.lineTo(12, 29.5); ctx.stroke();
+  roundRect(ctx, 8, 11, 8, 13, 1.5); ctx.fill();
+  ctx.lineWidth = 2.8;
+  ctx.beginPath(); ctx.moveTo(20, 13.5); ctx.lineTo(28.5, 22); ctx.moveTo(28.5, 15.5); ctx.lineTo(28.5, 22); ctx.lineTo(22, 22); ctx.stroke();
+  ctx.restore();
 }
 
 function drawAvatar(ctx, img, sym, x, y, d) {
