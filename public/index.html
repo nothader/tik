@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trench Replay · instant replays of Solana memecoin charts</title>
+  <meta name="description" content="Paste a Solana contract address and get a 30-second replay of the coin's life, rebuilt trade by trade from onchain data.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>▶</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">▶ TRENCH REPLAY</div>
+    <div class="tag">Sports highlights for the trenches: any Solana memecoin, rebuilt trade by trade.</div>
+  </header>
+
+  <main>
+    <section class="controls">
+      <div id="proxy" class="proxy">Checking API proxy…</div>
+
+      <label for="ca">Contract address (Solana token or pool)</label>
+      <input id="ca" placeholder="e.g. 7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr" spellcheck="false" autocomplete="off">
+
+      <div class="row">
+        <div>
+          <label for="window">Window</label>
+          <select id="window">
+            <option value="L1h">Launch → +1h</option>
+            <option value="L6h" selected>Launch → +6h</option>
+            <option value="L24h">Launch → +24h</option>
+            <option value="L7d">Launch → +7d</option>
+            <option value="L30d">Launch → +30d</option>
+            <option value="R1h">Last 1h</option>
+            <option value="R24h">Last 24h</option>
+            <option value="R7d">Last 7d</option>
+          </select>
+        </div>
+        <div>
+          <label for="cap">Trade cap</label>
+          <select id="cap">
+            <option value="1500">1,500</option>
+            <option value="3000" selected>3,000</option>
+            <option value="6000">6,000</option>
+            <option value="12000">12,000</option>
+          </select>
+        </div>
+      </div>
+
+      <label for="wallet">Replay my trade (optional wallet)</label>
+      <div class="row tight">
+        <input id="wallet" placeholder="Your Solana wallet address" spellcheck="false" autocomplete="off">
+        <button id="phantom" class="ghost" title="Connect Phantom or Solflare to fill in your address">Connect wallet</button>
+      </div>
+
+      <label for="format">Format</label>
+      <select id="format"></select>
+
+      <button id="build" class="primary">Build replay</button>
+      <div class="row">
+        <button id="demoRug" class="ghost">Simulated rug demo</button>
+        <button id="demoRunner" class="ghost">Simulated runner demo</button>
+      </div>
+
+      <div id="progress" class="progress"></div>
+      <div id="log" class="log" aria-live="polite"></div>
+
+      <details class="discover-wrap">
+        <summary>Find a coin to replay</summary>
+        <div class="row">
+          <button id="trending" class="ghost">Trending on Solana</button>
+          <button id="newpools" class="ghost">New pools</button>
+        </div>
+        <div id="discover" class="discover"></div>
+      </details>
+    </section>
+
+    <section class="stage">
+      <div class="canvas-wrap"><canvas id="canvas" width="1080" height="1920"></canvas></div>
+      <div class="player">
+        <button id="play">▶ Play</button>
+        <input id="scrub" type="range" min="0" max="30" step="0.01" value="0">
+        <span id="clock" class="clock">0:00 / 0:30</span>
+      </div>
+      <div class="actions">
+        <button id="record" class="primary">● Record 30s clip</button>
+        <button id="thumb">Save end card PNG</button>
+        <button id="copyCaption">Copy post text</button>
+        <button id="shareX">Post on X</button>
+        <button id="shareTg">Telegram</button>
+        <button id="live" title="Stream new trades in real time over the CoinGecko WebSocket">◉ Go live</button>
+      </div>
+      <div id="summary" class="summary"></div>
+    </section>
+
+    <section class="side">
+      <h3>Moments</h3>
+      <ol id="moments" class="moments"><li class="dim">Build a replay to see detected moments.</li></ol>
+
+      <h3>Verdict JSON <span class="dim small">for bots and agents</span></h3>
+      <div class="row">
+        <button id="verdictCopy">Copy</button>
+        <button id="verdictDl">Download</button>
+      </div>
+      <pre id="verdict" class="verdict">{}</pre>
+
+      <h3>How to read it</h3>
+      <ul class="notes">
+        <li>Each bubble is a wallet, sized by how much it traded. Green means a net buyer and red a net seller. A gold ring marks a wallet that bought in the opening blocks or was the earliest wallet.</li>
+        <li>Labels describe behaviour only. CoinGecko does not mark token creators, so we never say “dev”.</li>
+        <li>Liquidity add and remove events are only covered for PumpSwap and Meteora DAMM v2 pools, from May 2026 onward.</li>
+        <li>Time is warped: busy minutes get more screen time than quiet hours. The real elapsed time is shown at the top.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Onchain data <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">powered by CoinGecko API</a>.
+    Not financial advice. Clips are watermarked, and replays use only public onchain data.
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
