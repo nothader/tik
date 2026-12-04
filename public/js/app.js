@@ -52,11 +52,11 @@ function money(el, text) {
 
 function setDir(el, v) { el.className = 'dir' + (v > 0 ? ' up' : v < 0 ? ' down' : ''); }
 
-// Soft colour wash behind a pane, like a heat map cell: gold when up, red when down.
+// Soft colour wash behind a pane, like a heat map cell: green when up, red when down.
 function wash(el, v, at = '70% 35%') {
   const a = Math.min(0.55, Math.abs(v) / 100 * 0.6 + 0.12);
-  const c = v >= 0 ? `rgba(245,184,0,${a})` : `rgba(240,52,47,${a * 0.8})`;
-  const c2 = v >= 0 ? `rgba(255,226,130,${a * 0.5})` : `rgba(255,170,120,${a * 0.6})`;
+  const c = v >= 0 ? `rgba(47,191,91,${a})` : `rgba(240,52,47,${a * 0.8})`;
+  const c2 = v >= 0 ? `rgba(170,235,150,${a * 0.5})` : `rgba(255,170,120,${a * 0.6})`;
   el.style.setProperty('--wash', `radial-gradient(60% 45% at ${at}, ${c}, transparent 70%), radial-gradient(45% 40% at 20% 85%, ${c2}, transparent 70%)`);
 }
 

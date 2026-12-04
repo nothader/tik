@@ -13,8 +13,8 @@ export const FORMATS = {
 };
 
 const COL = {
-  bg: '#ffffff', panel: '#faf8f2', grid: 'rgba(0,0,0,0.07)', text: '#121212', dim: '#8a8d87', ink: '#0b0b0b', upInk: '#946500',
-  up: '#f5b800', down: '#f0342f', you: '#2f7df6', gold: '#ff8a3d', purple: '#8b5cf6',
+  bg: '#ffffff', panel: '#faf8f2', grid: 'rgba(0,0,0,0.07)', text: '#121212', dim: '#8a8d87', ink: '#0b0b0b', upInk: '#1c8a3e',
+  up: '#2fbf5b', down: '#f0342f', you: '#2f7df6', gold: '#ff8a3d', purple: '#8b5cf6',
 };
 const KIND_COL = {
   snipers: COL.gold, ath: COL.up, dump: COL.down, exit: '#ff8a3d', crash: COL.down, lp_remove: COL.down,
@@ -191,7 +191,7 @@ export class Renderer {
     drawMoney(ctx, fmtUsd(val, !m.supply), R.x + R.w - pad, R.y + 80 * s, `300 ${66 * s}px ${FONT}`, '#fff', '#8a8a8a');
     ctx.textAlign = 'right';
     ctx.font = `500 ${22 * s}px ${FONT}`;
-    ctx.fillStyle = chg >= 0 ? '#f5b800' : '#ff5a52';
+    ctx.fillStyle = chg >= 0 ? '#3fd16b' : '#ff5a52';
     ctx.fillText(`${fmtPct(chg, true)} vs open · ${m.supply ? 'market cap' : 'price'}`, R.x + R.w - pad, R.y + 120 * s);
 
     // clock
