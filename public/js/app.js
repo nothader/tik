@@ -1,4 +1,4 @@
-import { CoinGecko, ApiError, normalizeTrade, fetchTradesChrono, fetchLiquidity, openTradeStream } from './api.js';
+import { CoinGecko, ApiError, normalizeTrade, fetchTradesChrono, fetchLiquidity, fetchOhlc, openTradeStream, TF } from './api.js';
 import { analyze, verdictJson } from './analyze.js';
 import { Renderer, CLIP, FORMATS } from './render.js';
 import { fmtClip, fmtDur, shortAddr, fmtUsd, fmtPct, fmtMult } from './format.js';
@@ -9,10 +9,21 @@ const renderer = new Renderer($('canvas'));
 renderer.brand = 'jeets.bid';
 const CANDLES = { vertical: 48, square: 56, landscape: 80 };
 const SOL_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const TF_ORDER = ['1m', '5m', '15m', '1h', '4h', '12h', '1d'];
+const MAX_CANDLES = 600; // more than this won't read on a phone-sized clip
+const AUTO_CANDLES = { vertical: 160, square: 200, landscape: 280 };
+const TF_NAME = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '12h': '12h', '1d': '1D' };
+
+// Smallest candle size at or above `want` that fits `max` candles over spanMs.
+function pickTf(spanMs, want, max) {
+  let i = Math.max(0, TF_ORDER.indexOf(want));
+  while (i < TF_ORDER.length - 1 && spanMs / 1000 / TF[TF_ORDER[i]][2] > max) i++;
+  return TF_ORDER[i];
+}
 
 const state = {
   source: null, model: null, c: 0, playing: false,
-  format: 'vertical', win: 'auto', depth: 3000,
+  format: 'vertical', win: 'auto', depth: 3000, candle: 'auto',
   stopLive: null, liveTimer: null, loadId: 0, avatarImg: null,
   clips: new Map(), // cacheKey -> {blob, url, type}
 };
@@ -141,6 +152,7 @@ function route() {
   const q = new URLSearchParams(location.search);
   if (q.get('fmt') && FORMATS[q.get('fmt')]) { state.format = q.get('fmt'); segSelect('fmtSeg', 'f', state.format); }
   if (q.get('win')) { state.win = q.get('win'); segSelect('winSeg', 'w', state.win); }
+  if (q.get('c') && (q.get('c') === 'auto' || TF[q.get('c')])) { state.candle = q.get('c'); $('candleSel').value = state.candle; }
   if (q.get('wallet') && SOL_ADDR.test(q.get('wallet'))) $('wallet').value = q.get('wallet');
   const ca = q.get('ca');
   if (ca && SOL_ADDR.test(ca)) openReplay(ca, { push: false });
@@ -421,7 +433,10 @@ async function loadSource(ca, id) {
   meta.launchAt = created.length ? Math.min(...created) : Date.now() - 86_400_000;
   meta.pool = top.attributes.address;
   meta.dex = top.relationships?.dex?.data?.id || '';
+  const first = pools.reduce((a, p) => (Date.parse(p.attributes.pool_created_at) < Date.parse(a.attributes.pool_created_at) ? p : a), top);
+  meta.launchPool = first.attributes.address;
   fillTokenCard(meta);
+  if (state.win === 'all') return loadAllTime(ca, meta, alive);
 
   const { from, to, dense } = windowRange(state.win, meta.launchAt);
   meta.from = from; meta.to = to;
@@ -452,6 +467,67 @@ async function loadSource(ca, id) {
   if (trades.length < 2) throw new Error('Not enough trades in this window yet. Try a longer window or come back in a minute.');
   setStep(4); setBar(1);
   return { meta, trades, lp, topTraders };
+}
+
+// Pool candles for the coin's whole life. A coin that moved pools (e.g. a bonding curve
+// that migrated) gets the launch pool's candles stitched in before the main pool's.
+async function loadOhlc(meta, tf) {
+  const opt = { token: meta.address, fromMs: meta.launchAt - 3600_000 };
+  const [main, early] = await Promise.all([
+    fetchOhlc(api, meta.pool, tf, opt),
+    meta.launchPool && meta.launchPool !== meta.pool ? fetchOhlc(api, meta.launchPool, tf, opt).catch(() => []) : [],
+  ]);
+  const start = main.length ? main[0].t : Infinity;
+  return [...early.filter((x) => x.t < start), ...main];
+}
+
+function allTimeTf(meta) {
+  const span = Date.now() - meta.launchAt;
+  const want = state.candle === 'auto' ? pickTf(span, '1m', AUTO_CANDLES[state.format]) : state.candle;
+  const tf = pickTf(span, want, MAX_CANDLES);
+  return { tf, bumped: state.candle !== 'auto' && tf !== state.candle };
+}
+
+async function loadAllTime(ca, meta, alive) {
+  const now = Date.now() - 60_000;
+  const H = 3600_000;
+  meta.from = meta.launchAt - 60_000; meta.to = now;
+  setStep(2, ''); setBar(0.14);
+  const { tf, bumped } = allTimeTf(meta);
+  const lpP = fetchLiquidity(api, meta.pool).catch(() => []);
+  const ttP = api.topTraders(ca).then((r) => r.data?.attributes?.traders || []).catch(() => []);
+  const ohlcP = loadOhlc(meta, tf).catch(() => []);
+  const half = Math.round(state.depth / 2);
+  let got = 0;
+  const prog = (base) => (p) => { if (alive()) { setStep(2, (got + p.trades).toLocaleString()); setBar(0.14 + 0.36 * base + 0.36 * p.frac); } };
+  const fallback = async (e) => {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) { meta.truncated = true; return (await api.poolTrades(meta.pool)).data || []; }
+    throw e;
+  };
+  // every trade in the launch hour, then only the bigger trades for the rest of its life
+  const launchEnd = Math.min(now, meta.launchAt + H);
+  const launchP = fetchTradesChrono(api, ca, meta.from, launchEnd, { maxTrades: half, denseStart: true, onProgress: prog(0) })
+    .then((r) => { got += r.items.length; return r.items; }, fallback);
+  const ohlc = await ohlcP;
+  if (!alive()) return null;
+  let rest = [];
+  if (now > launchEnd + 60_000) {
+    const vol = ohlc.filter((x) => x.t >= launchEnd).reduce((s, x) => s + x.v, 0);
+    meta.minUsd = Math.max(25, Math.round(vol / half));
+    rest = await fetchTradesChrono(api, ca, launchEnd + 1000, now, { maxTrades: half, denseStart: false, minUsd: meta.minUsd, onProgress: prog(1) })
+      .then((r) => r.items.filter((x) => +x.attributes.volume_in_usd >= meta.minUsd), fallback)
+      .catch(() => []);
+  }
+  const launch = await launchP;
+  if (!alive()) return null;
+  setStep(3); setBar(0.9);
+  const byId = new Map([...launch, ...rest].map((x) => [x.id, x]));
+  const [lp, topTraders] = await Promise.all([lpP, ttP]);
+  const trades = [...byId.values()].map((x) => normalizeTrade(x, ca)).filter(Boolean);
+  if (trades.length < 2) throw new Error('Not enough trades found for this coin yet.');
+  setStep(4); setBar(1);
+  if (bumped) toast(`Showing ${TF_NAME[tf]} candles. ${TF_NAME[state.candle]} would be too many to draw for the whole history.`);
+  return { meta, trades, lp, topTraders, ohlc: ohlc.length >= 2 ? ohlc : null, tf };
 }
 
 async function openReplay(ca, { push = true } = {}) {
@@ -496,6 +572,20 @@ function resetPanels() {
 
 // ================================================================ model + panels
 
+// Candle settings for the model: OHLCV for all-time, real-time buckets for a picked size, else Auto.
+function candleOpts(src, live) {
+  if (src.ohlc && !live) return { ohlc: src.ohlc, candleSec: TF[src.tf][2] };
+  if (state.candle === 'auto') return {};
+  const ts = src.trades.map((t) => t.t);
+  const span = Math.max(...ts) - Math.min(...ts);
+  const tf = pickTf(span, state.candle, MAX_CANDLES);
+  if (tf !== state.candle && src.bumpNote !== tf) {
+    src.bumpNote = tf;
+    toast(`Showing ${TF_NAME[tf]} candles. ${TF_NAME[state.candle]} would be too many to draw for this window.`);
+  }
+  return { candleSec: TF[tf][2] };
+}
+
 function buildModel({ live = false } = {}) {
   const src = state.source;
   const model = analyze({
@@ -504,6 +594,7 @@ function buildModel({ live = false } = {}) {
     userWallet: $('wallet').value.trim(),
     topTraders: src.topTraders || [],
     candles: CANDLES[state.format],
+    ...candleOpts(src, live),
   });
   model.liveFlash = state.model?.liveFlash || new Map();
   state.model = model;
@@ -523,7 +614,7 @@ function showModel() {
   setDir($('tokDir'), chg);
   wash($('tokPane'), Math.max(-100, Math.min(100, chg)), '60% 22%');
   $('sVol').textContent = fmtUsd(st.volumeUsd);
-  $('sTrades').textContent = st.trades.toLocaleString();
+  $('sTrades').textContent = st.trades.toLocaleString() + (st.sampledTrades && m.meta.minUsd ? ` · over ${fmtUsd(m.meta.minUsd)}` : '');
   $('sWallets').textContent = st.wallets.toLocaleString();
   $('sHold').textContent = fmtPct(st.neverSoldPct);
 
@@ -636,6 +727,32 @@ onSeg('fmtSeg', 'f', (f) => {
   updateUrl();
 });
 onSeg('winSeg', 'w', (w) => { state.win = w; updateUrl(); if (state.source) openReplay(state.source.meta.address, { push: false }); });
+$('candleSel').onchange = async () => {
+  state.candle = $('candleSel').value;
+  const src = state.source;
+  if (!src) return;
+  updateUrl();
+  if (state.stopLive) return; // live mode keeps its own axis; applies when live stops
+  if (src.ohlc) {
+    const { tf, bumped } = allTimeTf(src.meta);
+    if (tf !== src.tf) {
+      try {
+        const o = await loadOhlc(src.meta, tf);
+        if (src !== state.source || o.length < 2) return;
+        src.ohlc = o; src.tf = tf;
+      } catch { toast('Could not load those candles. Try again.'); return; }
+    }
+    if (bumped) toast(`Showing ${TF_NAME[tf]} candles. ${TF_NAME[state.candle]} would be too many to draw for the whole history.`);
+  }
+  const at = state.c, was = state.playing;
+  pause();
+  buildModel();
+  showModel();
+  state.c = at;
+  renderer.draw(state.c, { snap: true });
+  syncPlayer();
+  if (was) play();
+};
 $('depthSel').onchange = () => { state.depth = +$('depthSel').value; if (state.source) openReplay(state.source.meta.address, { push: false }); };
 
 function updateUrl() {
@@ -647,6 +764,7 @@ function shareUrl() {
   const u = new URL(location.origin + location.pathname);
   u.searchParams.set('ca', state.source.meta.address);
   if (state.win !== 'auto') u.searchParams.set('win', state.win);
+  if (state.candle !== 'auto') u.searchParams.set('c', state.candle);
   if (state.format !== 'vertical') u.searchParams.set('fmt', state.format);
   const w = $('wallet').value.trim();
   if (w && state.model?.user) u.searchParams.set('wallet', w);
@@ -735,7 +853,7 @@ function showStatsOnly() {
   const m = state.model, st = m.stats;
   money($('sMcap'), m.supply ? fmtUsd(st.lastMcap) : fmtUsd(m.last, true));
   $('sVol').textContent = fmtUsd(st.volumeUsd);
-  $('sTrades').textContent = st.trades.toLocaleString();
+  $('sTrades').textContent = st.trades.toLocaleString() + (st.sampledTrades && m.meta.minUsd ? ` · over ${fmtUsd(m.meta.minUsd)}` : '');
   $('sWallets').textContent = st.wallets.toLocaleString();
 }
 
@@ -764,7 +882,7 @@ onSeg('sheetTabs', 't', (t) => showSheetTab(t));
 
 function clipKey() {
   const m = state.model;
-  return [m.meta.address, m.T0, m.T1, m.n, state.format, m.user?.addr || ''].join('|');
+  return [m.meta.address, m.T0, m.T1, m.n, m.mode, m.candleSec, state.format, m.user?.addr || ''].join('|');
 }
 
 function captionText() {

@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0b0b0b">
   <meta property="og:title" content="JEETS">
   <meta property="og:description" content="Solana memecoins, replayed trade by trade.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'><rect width='36' height='36' rx='9' fill='%23f5b800'/><path d='M12 6.5v23M20 13.5l8.5 8.5m0-6.5v6.5h-6.5' stroke='%230b0b0b' stroke-width='2.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/><rect x='8' y='11' width='8' height='13' rx='1.5' fill='%230b0b0b'/></svg>"><rect width='32' height='32' fill='%230b0b0b'/><path d='M11 8l13 8-13 8z' fill='%23f5b800'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'><rect width='36' height='36' rx='9' fill='%23f5b800'/><path d='M12 6.5v23M20 13.5l8.5 8.5m0-6.5v6.5h-6.5' stroke='%230b0b0b' stroke-width='2.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/><rect x='8' y='11' width='8' height='13' rx='1.5' fill='%230b0b0b'/></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
@@ -60,7 +60,9 @@
           <button data-w="L24h">+24h</button>
           <button data-w="L7d">+7d</button>
           <button data-w="R24h">Last 24h</button>
+          <button data-w="all">All time</button>
         </div>
+        <label class="sel"><select id="candleSel" aria-label="Candle size"><option value="auto" selected>Auto candles</option><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="4h">4h</option><option value="1d">1D</option></select></label>
         <label class="sel"><select id="depthSel" aria-label="Detail"><option value="1500">Fast</option><option value="3000" selected>Standard</option><option value="8000">Deep</option></select></label>
       </div>
     </header>

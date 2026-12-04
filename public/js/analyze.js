@@ -3,7 +3,7 @@
 
 import { fmtUsd, fmtDur, fmtMult, fmtPct } from './format.js';
 
-export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [], candles = 60 }) {
+export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [], candles = 60, candleSec = 0, ohlc = null }) {
   const T = trades
     .filter((t) => t && t.price > 0 && isFinite(t.t))
     .sort((a, b) => a.t - b.t || a.block - b.block);
@@ -11,49 +11,127 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
   if (n < 2) throw new Error('Not enough trades in this window to build a replay (need at least 2).');
 
   const supply = meta.supply > 0 ? meta.supply : 0;
-  const T0 = T[0].t;
-  const T1 = T[n - 1].t;
-  const span = Math.max(1, T1 - T0);
 
-  // Time warp: half trade-rank, half wall-clock. Busy launches get screen time,
-  // quiet hours don't vanish entirely.
+  // Three time axes:
+  //  warp: half trade-rank, half wall-clock, so busy launches get screen time (Auto)
+  //  time: real time, one candle per candleSec (a picked candle size)
+  //  ohlc: real time over pool OHLCV candles (all-time history, where trades are sampled)
+  const mode = ohlc && ohlc.length >= 2 ? 'ohlc' : candleSec > 0 ? 'time' : 'warp';
+  const cs = (candleSec || 0) * 1000;
+  let T0, T1, NC, OC = null;
+  if (mode === 'ohlc') {
+    T0 = ohlc[0].t;
+    NC = Math.round((ohlc[ohlc.length - 1].t - T0) / cs) + 1;
+    T1 = T0 + NC * cs;
+    OC = new Array(NC).fill(null);
+    for (const x of ohlc) {
+      const k = Math.round((x.t - T0) / cs);
+      if (k >= 0 && k < NC) OC[k] = { ...x, h: Math.min(x.h, Math.max(x.o, x.c) * 3), l: Math.max(x.l, Math.min(x.o, x.c) / 3) };
+    }
+  } else if (mode === 'time') {
+    T0 = Math.floor(T[0].t / cs) * cs;
+    NC = Math.floor((T[n - 1].t - T0) / cs) + 1;
+    T1 = T0 + NC * cs;
+  } else {
+    T0 = T[0].t; T1 = T[n - 1].t; NC = candles;
+  }
+  const span = Math.max(1, T1 - T0);
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
   T.forEach((tr, i) => {
     tr.i = i;
-    tr.u = 0.5 * (i / (n - 1)) + 0.5 * ((tr.t - T0) / span);
+    tr.u = mode === 'warp' ? 0.5 * (i / (n - 1)) + 0.5 * ((tr.t - T0) / span) : clamp01((tr.t - T0) / span);
   });
-  const uOfT = (t) => {
-    if (t <= T0) return 0;
-    if (t >= T1) return 1;
-    let lo = 0, hi = n - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m].t <= t) lo = m; else hi = m; }
-    const a = T[lo], b = T[hi];
-    const f = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t);
-    return a.u + (b.u - a.u) * f;
-  };
   const idxAtU = (u) => { // number of trades with tr.u <= u
     let lo = 0, hi = n;
     while (lo < hi) { const m = (lo + hi) >> 1; if (T[m].u <= u) lo = m + 1; else hi = m; }
     return lo;
   };
-  const tOfU = (u) => {
-    if (u <= 0) return T0;
-    if (u >= 1) return T1;
-    const k = Math.max(1, idxAtU(u));
-    const a = T[k - 1], b = T[Math.min(n - 1, k)];
-    const f = b.u === a.u ? 0 : (u - a.u) / (b.u - a.u);
-    return a.t + (b.t - a.t) * Math.max(0, Math.min(1, f));
+  let uOfT, tOfU;
+  if (mode === 'warp') {
+    uOfT = (t) => {
+      if (t <= T0) return 0;
+      if (t >= T1) return 1;
+      let lo = 0, hi = n - 1;
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m].t <= t) lo = m; else hi = m; }
+      const a = T[lo], b = T[hi];
+      const f = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t);
+      return a.u + (b.u - a.u) * f;
+    };
+    tOfU = (u) => {
+      if (u <= 0) return T0;
+      if (u >= 1) return T1;
+      const k = Math.max(1, idxAtU(u));
+      const a = T[k - 1], b = T[Math.min(n - 1, k)];
+      const f = b.u === a.u ? 0 : (u - a.u) / (b.u - a.u);
+      return a.t + (b.t - a.t) * clamp01(f);
+    };
+  } else {
+    uOfT = (t) => clamp01((t - T0) / span);
+    tOfU = (u) => T0 + clamp01(u) * span;
+  }
+
+  // ---- candles: trade index ranges per slot (warp/time) ----
+  const C = Array.from({ length: NC }, (_, k) => ({ k, s: 0, e: 0 }));
+  if (mode === 'warp') {
+    let ci = 0;
+    for (let k = 0; k < NC; k++) {
+      const uEnd = (k + 1) / NC;
+      C[k].s = ci;
+      while (ci < n && (T[ci].u < uEnd || k === NC - 1)) ci++;
+      C[k].e = ci;
+    }
+  } else if (mode === 'time') {
+    let ci = 0;
+    for (let k = 0; k < NC; k++) {
+      const tEnd = T0 + (k + 1) * cs;
+      C[k].s = ci;
+      while (ci < n && (T[ci].t < tEnd || k === NC - 1)) ci++;
+      C[k].e = ci;
+    }
+  }
+
+  // Candle k as seen at playhead u (idx = trades shown so far). Null = no candle in that slot.
+  const candleAt = (k, idx, u) => {
+    if (OC) {
+      const x = OC[k];
+      if (!x) return null;
+      const f = clamp01(u * NC - k);
+      if (f <= 0) return null;
+      if (f >= 1) return { o: x.o, h: x.h, l: x.l, c: x.c, vb: x.c >= x.o ? x.v : 0, vs: x.c >= x.o ? 0 : x.v };
+      const c = x.o + (x.c - x.o) * f;
+      const g = Math.min(1, f * 1.4);
+      const v = x.v * f;
+      return { o: x.o, h: Math.max(x.o, c, x.o + (x.h - x.o) * g), l: Math.min(x.o, c, x.o + (x.l - x.o) * g), c, vb: c >= x.o ? v : 0, vs: c >= x.o ? 0 : v };
+    }
+    const R = C[k];
+    const e = Math.min(R.e, idx);
+    if (e <= R.s) return null;
+    let o = T[R.s].price, h = o, l = o, cl = o, vb = 0, vs = 0;
+    for (let i = R.s; i < e; i++) {
+      const p = T[i].price;
+      if (p > h) h = p; if (p < l) l = p; cl = p;
+      if (T[i].side === 'buy') vb += T[i].usd; else vs += T[i].usd;
+    }
+    return { o, h, l, c: cl, vb, vs };
   };
 
-  // ---- candles in warped space ----
-  const NC = candles;
-  const C = Array.from({ length: NC }, (_, k) => ({ k, s: 0, e: 0 }));
-  let ci = 0;
-  for (let k = 0; k < NC; k++) {
-    const uEnd = (k + 1) / NC;
-    C[k].s = ci;
-    while (ci < n && (T[ci].u < uEnd || k === NC - 1)) ci++;
-    C[k].e = ci;
-  }
+  // Price series used for ATH, crashes and LP-pull lows: candle closes in ohlc mode, trades otherwise.
+  const S = OC ? OC.filter(Boolean).map((x) => ({ t: x.t + cs, price: x.c, hi: x.h, at: x.t + cs / 2 })) : T;
+  const priceAtT = (t) => {
+    let lo = 0, hi = S.length - 1, best = S[0].price;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (S[m].t <= t) { best = S[m].price; lo = m + 1; } else hi = m - 1; }
+    return best;
+  };
+  const priceAtU = (u, idx) => {
+    if (!OC) return T[Math.max(0, idx - 1)].price;
+    let k = Math.min(NC - 1, Math.floor(u * NC));
+    while (k > 0 && !OC[k]) k--;
+    const x = OC[k];
+    if (!x) return OC.find(Boolean).o;
+    const f = clamp01(u * NC - k);
+    return f >= 1 || k < Math.floor(u * NC) ? x.c : x.o + (x.c - x.o) * f;
+  };
 
   // ---- wallets ----
   const W = new Map();
@@ -81,7 +159,8 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
 
   const totalBuyUsd = T.reduce((s, t) => s + (t.side === 'buy' ? t.usd : 0), 0);
   const totalBuyTok = T.reduce((s, t) => s + (t.side === 'buy' ? t.tok : 0), 0);
-  const totalVol = T.reduce((s, t) => s + t.usd, 0);
+  const tradeVol = T.reduce((s, t) => s + t.usd, 0);
+  const totalVol = OC ? OC.reduce((s, x) => s + (x ? x.v : 0), 0) || tradeVol : tradeVol;
   const mcap = (p) => (supply ? p * supply : 0);
   const valueLabel = (p) => (supply ? fmtUsd(mcap(p)) + ' mcap' : fmtUsd(p, true));
 
@@ -109,14 +188,15 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
 
   // ---- 2. ATH ----
   let athI = 0;
-  for (let i = 1; i < n; i++) if (T[i].price > T[athI].price) athI = i;
-  const openP = median(T.slice(0, Math.min(5, n)).map((t) => t.price));
-  const ath = T[athI].price;
-  const last = T[n - 1].price;
+  for (let i = 1; i < S.length; i++) if ((S[i].hi ?? S[i].price) > (S[athI].hi ?? S[athI].price)) athI = i;
+  const openP = OC ? OC.find(Boolean).o : median(T.slice(0, Math.min(5, n)).map((t) => t.price));
+  const ath = Math.max(openP, S[athI].hi ?? S[athI].price);
+  const athT = S[athI].at ?? S[athI].t;
+  const last = S[S.length - 1].price;
   const athMult = ath / openP;
   if (athMult >= 1.8 && athI > 0) {
     push({
-      t: T[athI].t, u: T[athI].u, kind: 'ath', sev: athMult >= 10 ? 3 : 2, price: ath,
+      t: athT, kind: 'ath', sev: athMult >= 10 ? 3 : 2, price: ath,
       text: `ATH ${valueLabel(ath)} · ${fmtMult(athMult)} from open`,
     });
   }
@@ -126,7 +206,7 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
   let dumps = 0;
   for (const s of sells) {
     if (dumps >= 2) break;
-    if (s.usd < totalVol * 0.025) break;
+    if (s.usd < tradeVol * 0.025) break;
     const w = W.get(s.wallet);
     const before = s.i > 0 ? T[s.i - 1].price : s.price;
     const after = T[Math.min(n - 1, s.i + 3)].price;
@@ -162,17 +242,17 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
   }
 
   // ---- 5. fastest crash ----
-  const win = Math.max(60_000, span / 25);
+  const win = Math.max(OC ? cs * 2 : 60_000, span / 25);
   let best = { drop: 0 };
   const dq = []; // indices with decreasing price
-  for (let j = 0; j < n; j++) {
-    while (dq.length && T[dq[0]].t < T[j].t - win) dq.shift();
+  for (let j = 0; j < S.length; j++) {
+    while (dq.length && S[dq[0]].t < S[j].t - win) dq.shift();
     if (dq.length) {
-      const hi = T[dq[0]];
-      const drop = 1 - T[j].price / hi.price;
+      const hi = S[dq[0]];
+      const drop = 1 - S[j].price / hi.price;
       if (drop > best.drop) best = { drop, j, h: dq[0] };
     }
-    while (dq.length && T[dq[dq.length - 1]].price <= T[j].price) dq.pop();
+    while (dq.length && S[dq[dq.length - 1]].price <= S[j].price) dq.pop();
     dq.push(j);
   }
 
@@ -182,10 +262,9 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
   const removes = lpIn.filter((e) => e.kind === 'remove').sort((a, b) => b.usd - a.usd).slice(0, 2);
   for (const e of removes) {
     const u = uOfT(e.t);
-    const k = idxAtU(u);
-    const before = T[Math.max(0, k - 1)].price;
+    const before = priceAtT(e.t - 1);
     let low = before;
-    for (let i = k; i < n && T[i].t <= e.t + span / 8; i++) low = Math.min(low, T[i].price);
+    for (const x of S) if (x.t > e.t && x.t <= e.t + Math.max(span / 8, cs * 2)) low = Math.min(low, x.price);
     const chg = low / before - 1;
     if (chg < -0.5) lpPulled = true;
     push({
@@ -198,10 +277,10 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
     push({ t: adds[0].t, kind: 'lp_add', sev: 1, text: `Liquidity added: ${fmtUsd(adds[0].usd)}` });
   }
 
-  if (best.drop >= 0.4 && !events.some((e) => e.kind === 'lp_remove' && Math.abs(e.t - T[best.j].t) < win)) {
-    const hi = T[best.h], lo = T[best.j];
+  if (best.drop >= 0.4 && !events.some((e) => e.kind === 'lp_remove' && Math.abs(e.t - S[best.j].t) < win)) {
+    const hi = S[best.h], lo = S[best.j];
     push({
-      t: lo.t, u: lo.u, kind: 'crash', sev: best.drop > 0.7 ? 3 : 2, price: lo.price,
+      t: lo.t, kind: 'crash', sev: best.drop > 0.7 ? 3 : 2, price: lo.price,
       text: `${fmtPct(-best.drop, true)} in ${fmtDur(lo.t - hi.t)}`,
     });
   }
@@ -263,7 +342,7 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
   const flag = (id, severity, detail) => flags.push({ id, severity, detail });
   if (sniperPct > 0.1) flag('launch_snipers', sniperPct > 0.3 ? 'high' : 'medium', `${sniperW.length} wallets took ${fmtPct(sniperPct)} ${supply ? 'of supply' : 'of bought tokens'} in the opening blocks`);
   if (lpPulled) flag('liquidity_pulled', 'high', 'A liquidity removal was followed by a >50% price drop');
-  if (best.drop >= 0.6) flag('fast_crash', 'high', `${fmtPct(-best.drop, true)} within ${fmtDur(T[best.j].t - T[best.h].t)}`);
+  if (best.drop >= 0.6) flag('fast_crash', 'high', `${fmtPct(-best.drop, true)} within ${fmtDur(S[best.j].t - S[best.h].t)}`);
   if (clusterSize >= 4) flag('same_block_buyers', clusterSize >= 8 ? 'high' : 'medium', `${clusterSize} distinct wallets bought in one block`);
   if (first.sellTok >= first.buyTok * 0.9 && first.buyTok > 0) flag('earliest_wallet_exited', 'medium', `Earliest wallet sold ${fmtPct(first.sellTok / first.buyTok)} of what it bought`);
   if (drawFromAth > 0.8) flag('deep_drawdown', 'high', `${fmtPct(-drawFromAth, true)} from ATH`);
@@ -280,10 +359,11 @@ export function analyze({ trades, lp = [], meta, userWallet = '', topTraders = [
 
   return {
     meta, trades: T, n, T0, T1, span, uOfT, tOfU, idxAtU, candles: C, NC,
+    mode, candleSec: cs / 1000, candleAt, priceAtU, sampled: mode === 'ohlc',
     wallets, walletMap: W, user, userStats, events, lp: lpIn, supply,
     openP, ath, last, athI,
     stats: {
-      trades: n, wallets: wallets.length, buyers: buyers.length, neverSoldPct: buyers.length ? neverSold / buyers.length : 0,
+      trades: n, sampledTrades: mode === 'ohlc', wallets: wallets.length, buyers: buyers.length, neverSoldPct: buyers.length ? neverSold / buyers.length : 0,
       volumeUsd: totalVol, athMult, finalMult, drawFromAth, sniperPct, snipers: sniperW.length,
       athMcap: mcap(ath), lastMcap: mcap(last), openMcap: mcap(openP),
     },
@@ -311,7 +391,7 @@ export function verdictJson(m) {
     network: 'solana',
     token: { address: m.meta.address, symbol: m.meta.symbol, name: m.meta.name },
     pool: m.meta.pool || null,
-    window: { from: new Date(m.T0).toISOString(), to: new Date(m.T1).toISOString(), truncated: !!m.meta.truncated },
+    window: { from: new Date(m.T0).toISOString(), to: new Date(m.T1).toISOString(), truncated: !!m.meta.truncated, candle_seconds: m.candleSec || null, all_time: m.mode === 'ohlc' },
     verdict: m.verdict,
     risk_score: m.risk,
     flags: m.flags,

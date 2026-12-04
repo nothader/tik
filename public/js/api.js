@@ -91,9 +91,10 @@ export class CoinGecko {
     return this.get(`/onchain/networks/${NET}/pools/${address}`, { include: 'dex,base_token,quote_token' });
   }
 
-  tokenTradesRange(address, fromSec, toSec, cursor) {
+  tokenTradesRange(address, fromSec, toSec, cursor, minUsd) {
     return this.get(`/onchain/networks/${NET}/tokens/${address}/trades/range`, {
       from: fromSec, to: toSec, per_page: 300, cursor,
+      trade_volume_in_usd_greater_than: minUsd > 0 ? Math.round(minUsd) : undefined,
     });
   }
 
@@ -113,8 +114,10 @@ export class CoinGecko {
     return this.get(`/onchain/networks/${NET}/trending_pools`, { include: 'base_token' });
   }
 
-  ohlcv(pool, timeframe = 'minute', aggregate = 5, limit = 96) {
-    return this.get(`/onchain/networks/${NET}/pools/${pool}/ohlcv/${timeframe}`, { aggregate, limit, currency: 'usd' });
+  ohlcv(pool, timeframe = 'minute', aggregate = 5, limit = 96, { token, before } = {}) {
+    return this.get(`/onchain/networks/${NET}/pools/${pool}/ohlcv/${timeframe}`, {
+      aggregate, limit, currency: 'usd', token, before_timestamp: before,
+    });
   }
 
   newPools() {
@@ -197,7 +200,7 @@ export function normalizeLiquidity(item) {
 //    the remainder is re-queued (split in two so it can run in parallel),
 //  * if the budget runs out, only trades in the unbroken prefix from the start are kept, so a cut
 //    always drops the tail, never the launch.
-export function fetchTradesChrono(api, token, fromMs, toMs, { maxTrades = 3000, concurrency = 5, denseStart = true, onProgress } = {}) {
+export function fetchTradesChrono(api, token, fromMs, toMs, { maxTrades = 3000, concurrency = 5, denseStart = true, minUsd = 0, onProgress } = {}) {
   const maxCalls = Math.ceil(maxTrades / 300) * 2 + 10 + concurrency;
   const A = Math.floor(fromMs / 1000), B = Math.floor(toMs / 1000);
   const byId = new Map();
@@ -214,7 +217,10 @@ export function fetchTradesChrono(api, token, fromMs, toMs, { maxTrades = 3000, 
     for (let k = 1; k < n; k++) cuts.push(A + Math.floor(((B - A) * k) / n));
   }
   cuts.push(B + 1);
-  for (let i = 0; i < cuts.length - 1; i++) if (cuts[i] <= cuts[i + 1] - 1) queue.push({ a: cuts[i], b: cuts[i + 1] - 1 });
+  const MAXR = 29 * 86_400; // the range endpoint takes at most 30 days per call
+  for (let i = 0; i < cuts.length - 1; i++) {
+    for (let a = cuts[i]; a <= cuts[i + 1] - 1; a += MAXR) queue.push({ a, b: Math.min(cuts[i + 1] - 1, a + MAXR - 1) });
+  }
 
   const prefix = () => {
     const iv = [...done].sort((x, y) => x[0] - y[0]);
@@ -268,7 +274,7 @@ export function fetchTradesChrono(api, token, fromMs, toMs, { maxTrades = 3000, 
         queue.sort((x, y) => x.a - y.a);
         const job = queue.shift();
         active++; calls++;
-        api.tokenTradesRange(token, job.a, job.b, job.cursor).then(
+        api.tokenTradesRange(token, job.a, job.b, job.cursor, minUsd).then(
           (r) => { active--; handle(job, r); report(); pump(); },
           (e) => { active--; stop = true; if (!byId.size) { finished = true; reject(e); } else pump(); },
         );
@@ -277,6 +283,30 @@ export function fetchTradesChrono(api, token, fromMs, toMs, { maxTrades = 3000, 
     };
     pump();
   });
+}
+
+// Candle sizes the OHLCV endpoint supports: [timeframe, aggregate, seconds].
+export const TF = {
+  '1m': ['minute', 1, 60], '5m': ['minute', 5, 300], '15m': ['minute', 15, 900],
+  '1h': ['hour', 1, 3600], '4h': ['hour', 4, 14_400], '12h': ['hour', 12, 43_200], '1d': ['day', 1, 86_400],
+};
+
+// Pool candles from fromMs to now, oldest first: [{t, o, h, l, c, v}] (t = candle start, ms).
+// Pages backwards with before_timestamp; each call returns up to 1000 candles.
+export async function fetchOhlc(api, pool, tf, { token, fromMs = 0, maxPages = 4 } = {}) {
+  const [frame, agg] = TF[tf];
+  const out = new Map();
+  let before;
+  for (let i = 0; i < maxPages; i++) {
+    const r = await api.ohlcv(pool, frame, agg, 1000, { token, before });
+    const list = r.data?.attributes?.ohlcv_list || [];
+    for (const [ts, o, h, l, c, v] of list) if (o > 0 && c > 0) out.set(ts, { t: ts * 1000, o: +o, h: +h, l: +l, c: +c, v: +v || 0 });
+    if (list.length < 1000) break;
+    const oldest = Math.min(...list.map((x) => x[0]));
+    if (oldest * 1000 <= fromMs) break;
+    before = oldest - 1;
+  }
+  return [...out.values()].filter((x) => x.t >= fromMs - TF[tf][2] * 1000).sort((a, b) => a.t - b.t);
 }
 
 export async function fetchLiquidity(api, pool, maxPages = 8) {

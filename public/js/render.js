@@ -185,7 +185,7 @@ export class Renderer {
     ctx.fillText(`SOLANA · ${shortAddr(m.meta.address, 5)}`, tx, R.y + 120 * s);
 
     // value
-    const price = tr.price;
+    const price = m.priceAtU(u, m.idxAtU(u));
     const val = m.supply ? m.mcap(price) : price;
     const chg = price / m.openP - 1;
     drawMoney(ctx, fmtUsd(val, !m.supply), R.x + R.w - pad, R.y + 80 * s, `300 ${66 * s}px ${FONT}`, '#fff', '#8a8a8a');
@@ -207,7 +207,8 @@ export class Renderer {
     } else {
       const t = m.tOfU(u);
       ctx.fillStyle = '#8a8a8a';
-      ctx.fillText(`+${fmtDur(t - m.T0)} after first trade · ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`, R.x + pad, R.y + 164 * s);
+      const tf = m.candleSec ? ` · ${tfLabel(m.candleSec)} candles` : '';
+      ctx.fillText(`+${fmtDur(t - m.T0)} ${m.mode === 'ohlc' ? 'since launch' : 'after first trade'} · ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC${tf}`, R.x + pad, R.y + 164 * s);
     }
   }
 
@@ -233,17 +234,11 @@ export class Renderer {
     const cs = [];
     let lo = Infinity, hi = -Infinity, vmax = 0;
     for (let k = 0; k <= kNow; k++) {
-      const C = m.candles[k];
-      const e = Math.min(C.e, idx);
-      if (e <= C.s) { cs.push(null); continue; }
-      let o = m.trades[C.s].price, h = o, l = o, cl = o, vb = 0, vs = 0;
-      for (let i = C.s; i < e; i++) {
-        const p = m.trades[i].price;
-        if (p > h) h = p; if (p < l) l = p; cl = p;
-        if (m.trades[i].side === 'buy') vb += m.trades[i].usd; else vs += m.trades[i].usd;
-      }
+      const raw = m.candleAt(k, idx, u);
+      if (!raw) { cs.push(null); continue; }
+      let { o, h, l, c: cl, vb, vs } = raw;
       // open at previous close for continuity
-      const prev = cs.length ? cs[cs.length - 1] : null;
+      const prev = m.mode === 'ohlc' ? null : cs.length ? cs[cs.length - 1] : null;
       if (prev) { o = prev.c; h = Math.max(h, o); l = Math.min(l, o); }
       h = Math.min(h, Math.max(o, cl) * 4);
       l = Math.max(l, Math.min(o, cl) / 4);
@@ -289,7 +284,7 @@ export class Renderer {
     }
 
     // candles + volume
-    const bw = Math.max(2, cw * 0.66);
+    const bw = Math.max(1, cw * (NC > 300 ? 0.8 : 0.66));
     for (const c of cs) {
       if (!c) continue;
       const x = R.x + (c.k + 0.5) * cw;
@@ -310,9 +305,8 @@ export class Renderer {
     }
 
     // live price line
-    const last = m.trades[Math.max(0, idx - 1)];
-    if (last) {
-      const y = yOf(last.price);
+    {
+      const y = yOf(m.priceAtU(u, idx));
       ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.setLineDash([4 * s, 6 * s]); ctx.lineWidth = 1.5 * s;
       ctx.beginPath(); ctx.moveTo(R.x, y); ctx.lineTo(R.x + R.w, y); ctx.stroke(); ctx.setLineDash([]);
     }
@@ -581,6 +575,12 @@ function drawMoney(ctx, text, x, y, font, a, b) {
 }
 
 // The JEETS checker mark.
+function tfLabel(sec) {
+  if (sec % 86_400 === 0) return sec / 86_400 + 'd';
+  if (sec % 3600 === 0) return sec / 3600 + 'h';
+  return sec / 60 + 'm';
+}
+
 function drawMark(ctx, x, y, d) {
   // gold tile, black candlestick, arrow heading down and out
   const k = d / 36;

@@ -16,7 +16,9 @@ Built from scratch during the hackathon (from 1 Dec 2026). Everything in this re
 | | What it does |
 | --- | --- |
 | **Trenches board** | Live list of new pairs, trending pairs and the ones dumping, with market cap, liquidity, 1h volume, buys/sells and 5m/1h/24h moves. One click replays any of them. Refreshes every 30 seconds, with a trending ticker on top. |
-| **Replay a coin** | Paste any Solana token or pool address. The window is picked automatically (launch onward for young coins, last 24h for older ones) or set by hand. |
+| **Replay a coin** | Paste any Solana token or pool address. The window is picked automatically (launch onward for young coins, last 24h for older ones) or set by hand: launch +1h/6h/24h/7d, last 24h, or **All time**. |
+| **Candle size** | Auto, 1m, 5m, 15m, 1h, 4h or 1D. Auto compresses time so a frantic launch gets screen time; a picked size switches to real time so every candle covers the same period. If a size would mean more than 600 candles, the next size up is used and a note says so. |
+| **All time** | The coin's whole life. Candles come from the pool's OHLCV history (with the launch pool stitched in if the coin migrated, e.g. from a bonding curve). Every trade from the launch hour is fetched; after that only trades above a size cut worked out from total volume, so whales, dumps and LP pulls still show up without fetching millions of trades. |
 | **Replay my trade** | Connect Phantom, Solflare or Backpack, or paste a wallet. Your buys and sells are drawn on the chart, your bubble is ringed in blue, and your PnL goes on the end card. |
 | **Verdict panel** | A pattern label (`RUG PATTERN`, `RUNNER`, `ROUND TRIP`, `PUMPING`, `CHOP`), a risk meter, red flags, and the key moments, each clickable to jump the clip there. |
 | **Share sheet** | Every share opens a preview. The clip renders right there, then plays back. Save it, use the phone's share menu (with the video file attached), post to X or Telegram, or copy the link. The Image tab gives the end card as a PNG instantly. |
@@ -31,7 +33,8 @@ All data comes from the CoinGecko onchain (GeckoTerminal) API on network `solana
 | --- | --- |
 | `GET /onchain/networks/solana/tokens/{address}` | name, symbol, supply (for market cap) |
 | `GET /onchain/networks/solana/tokens/{address}/pools` | main pool, launch time (earliest `pool_created_at`) |
-| `GET /onchain/networks/solana/tokens/{address}/trades/range` | **every trade** in the window, across all pools, with `tx_from_address` per trade |
+| `GET /onchain/networks/solana/tokens/{address}/trades/range` | **every trade** in the window, across all pools, with `tx_from_address` per trade (`trade_volume_in_usd_greater_than` for all-time history) |
+| `GET /onchain/networks/solana/pools/{pool}/ohlcv/{minute,hour,day}` | all-time candles (paged with `before_timestamp`) and the Trenches sparkline |
 | `GET /onchain/networks/solana/pools/{pool}/liquidity_events` | LP add/remove → "LP pulled" moments (PumpSwap and Meteora DAMM v2) |
 | `GET /onchain/networks/solana/tokens/{address}/top_traders` | top realised PnL on the end card |
 | `GET /onchain/networks/solana/pools/{pool}` | resolves a pasted pool address to its token |
@@ -124,7 +127,7 @@ wrangler.toml
 - **Same-block buyers**: the biggest cluster of distinct wallets buying in one block after launch.
 - **Your trades**: your first entry and last exit, with the multiple.
 
-Time is warped (half trade-count, half wall-clock), so a frantic first minute gets screen time without the quiet hours vanishing. The header always shows real elapsed time.
+With Auto candles, time is warped (half trade-count, half wall-clock), so a frantic first minute gets screen time without the quiet hours vanishing. With a picked candle size or All time, the axis is real time. The header always shows real elapsed time and the candle size.
 
 ## Honesty rules
 
@@ -135,6 +138,7 @@ Time is warped (half trade-count, half wall-clock), so a frantic first minute ge
 
 - Liquidity events only cover PumpSwap and Meteora DAMM v2 pools, with history from May 2026.
 - Whether pump.fun bonding-curve trades show up depends on CoinGecko indexing that pool. Token-level trades include every indexed pool, so check a few fresh launches before relying on it.
+- All-time trades are sampled (trades above the size cut after the launch hour), so wallet counts and "buyers who never sold" describe those trades; the trade count shows the cut. Volume, ATH and candles come from OHLCV and cover everything.
 - Clips render in real time in the browser (about 30 seconds); keep the tab open while it renders.
 
 ## Roadmap

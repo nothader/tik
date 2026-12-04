@@ -25,7 +25,7 @@ const ALLOWED = [
 
 const ALLOWED_PARAMS = new Set([
   'include', 'include_inactive_source', 'from', 'to', 'per_page', 'cursor', 'traders', 'page', 'token',
-  'aggregate', 'limit', 'currency',
+  'aggregate', 'limit', 'currency', 'before_timestamp', 'trade_volume_in_usd_greater_than',
 ]);
 
 // Seconds to cache at the edge. Historical ranges never change; "latest" lists change fast.
@@ -36,7 +36,10 @@ function ttlFor(path, params) {
   }
   if (path.endsWith('/liquidity_events') || path.endsWith('/trades')) return 30;
   if (path.endsWith('_pools')) return 60;
-  if (path.includes('/ohlcv/')) return 60;
+  if (path.includes('/ohlcv/')) {
+    const b = Number(params.get('before_timestamp'));
+    return b && b * 1000 < Date.now() - 86_400_000 ? 86_400 : 60;
+  }
   return 300;
 }
 

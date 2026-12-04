@@ -298,6 +298,9 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
   .bar-row.sub { margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
   .tabs button { height: 40px; padding: 0 14px; }
   .sel select { height: 40px; }
+  #replayControls { flex-wrap: wrap; overflow: visible; gap: 8px; }
+  #replayControls #winSeg { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; }
+  #replayControls #winSeg button { flex: none; }
   .heat, .heat.replay { grid-template-columns: 1fr; min-height: 0; }
   .heat > .pane:nth-child(3) { border-left: 0; }
   .pane-h h2 { font-size: 30px; }
