@@ -20,10 +20,12 @@ const ALLOWED = [
   /^\/onchain\/networks\/solana\/pools\/[1-9A-HJ-NP-Za-km-z]{32,44}\/trades$/,
   /^\/onchain\/networks\/solana\/pools\/[1-9A-HJ-NP-Za-km-z]{32,44}\/liquidity_events$/,
   /^\/onchain\/networks\/solana\/(trending_pools|new_pools)$/,
+  /^\/onchain\/networks\/solana\/pools\/[1-9A-HJ-NP-Za-km-z]{32,44}\/ohlcv\/(minute|hour|day)$/,
 ];
 
 const ALLOWED_PARAMS = new Set([
   'include', 'include_inactive_source', 'from', 'to', 'per_page', 'cursor', 'traders', 'page', 'token',
+  'aggregate', 'limit', 'currency',
 ]);
 
 // Seconds to cache at the edge. Historical ranges never change; "latest" lists change fast.
@@ -34,6 +36,7 @@ function ttlFor(path, params) {
   }
   if (path.endsWith('/liquidity_events') || path.endsWith('/trades')) return 30;
   if (path.endsWith('_pools')) return 60;
+  if (path.includes('/ohlcv/')) return 60;
   return 300;
 }
 

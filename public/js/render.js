@@ -13,15 +13,15 @@ export const FORMATS = {
 };
 
 const COL = {
-  bg: '#07090d', panel: '#0d1117', grid: 'rgba(255,255,255,0.06)', text: '#e8edf2', dim: '#7d8896',
-  up: '#19e68c', down: '#ff3b5c', you: '#3ea6ff', gold: '#ffc83d', purple: '#b07cff',
+  bg: '#ffffff', panel: '#faf8f2', grid: 'rgba(0,0,0,0.07)', text: '#121212', dim: '#8a8d87', ink: '#0b0b0b', upInk: '#946500',
+  up: '#f5b800', down: '#f0342f', you: '#2f7df6', gold: '#ff8a3d', purple: '#8b5cf6',
 };
 const KIND_COL = {
   snipers: COL.gold, ath: COL.up, dump: COL.down, exit: '#ff8a3d', crash: COL.down, lp_remove: COL.down,
   lp_add: COL.up, cluster: COL.purple, you: COL.you, live: COL.down,
 };
 const VERDICT_COL = { 'RUG PATTERN': COL.down, RUNNER: COL.up, 'ROUND TRIP': '#ff8a3d', PUMPING: COL.up, CHOP: COL.dim, LIVE: COL.down };
-const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const FONT = '"Inter Tight", "Helvetica Neue", Helvetica, Arial, sans-serif';
 const MONO = '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
 
 export class Renderer {
@@ -170,30 +170,29 @@ export class Renderer {
     const R = L.header;
     const pad = 40 * s;
     ctx.textBaseline = 'alphabetic';
-    // token
-    ctx.fillStyle = COL.text;
+    ctx.fillStyle = COL.ink;
+    ctx.fillRect(0, 0, this.W, R.y + R.h);
     const av = 92 * s;
     drawAvatar(ctx, this.avatar, m.meta.symbol, R.x + pad, R.y + 34 * s, av);
     const tx = R.x + pad + av + 22 * s;
-    ctx.fillStyle = COL.text;
-    ctx.font = `900 ${60 * s}px ${FONT}`;
+    ctx.fillStyle = '#fff';
+    ctx.font = `400 ${62 * s}px ${FONT}`;
     ctx.textAlign = 'left';
     const sym = '$' + (m.meta.symbol || '???').toUpperCase().slice(0, 12);
     ctx.fillText(sym, tx, R.y + 82 * s);
-    ctx.font = `500 ${22 * s}px ${MONO}`;
-    ctx.fillStyle = COL.dim;
+    ctx.font = `500 ${21 * s}px ${MONO}`;
+    ctx.fillStyle = '#8a8a8a';
     ctx.fillText(`SOLANA · ${shortAddr(m.meta.address, 5)}`, tx, R.y + 120 * s);
 
     // value
     const price = tr.price;
     const val = m.supply ? m.mcap(price) : price;
     const chg = price / m.openP - 1;
+    drawMoney(ctx, fmtUsd(val, !m.supply), R.x + R.w - pad, R.y + 80 * s, `300 ${66 * s}px ${FONT}`, '#fff', '#8a8a8a');
     ctx.textAlign = 'right';
-    ctx.font = `800 ${56 * s}px ${MONO}`;
-    ctx.fillStyle = chg >= 0 ? COL.up : COL.down;
-    ctx.fillText(fmtUsd(val, !m.supply), R.x + R.w - pad, R.y + 78 * s);
-    ctx.font = `600 ${24 * s}px ${MONO}`;
-    ctx.fillText(`${m.supply ? 'MCAP' : 'PRICE'}  ${fmtPct(chg, true)} vs open`, R.x + R.w - pad, R.y + 118 * s);
+    ctx.font = `500 ${22 * s}px ${FONT}`;
+    ctx.fillStyle = chg >= 0 ? '#f5b800' : '#ff5a52';
+    ctx.fillText(`${fmtPct(chg, true)} vs open · ${m.supply ? 'market cap' : 'price'}`, R.x + R.w - pad, R.y + 120 * s);
 
     // clock
     ctx.textAlign = 'left';
@@ -203,12 +202,12 @@ export class Renderer {
       const blink = Math.floor(performance.now() / 500) % 2;
       ctx.beginPath(); ctx.arc(R.x + pad + 8 * s, R.y + 156 * s, 8 * s, 0, 7); if (blink) ctx.fill();
       ctx.fillText('LIVE', R.x + pad + 24 * s, R.y + 164 * s);
-      ctx.fillStyle = COL.dim;
+      ctx.fillStyle = '#8a8a8a';
       ctx.fillText(`${m.n} trades · ${m.wallets.length} wallets`, R.x + pad + 110 * s, R.y + 164 * s);
     } else {
       const t = m.tOfU(u);
-      ctx.fillStyle = COL.dim;
-      ctx.fillText(`⏱ +${fmtDur(t - m.T0)} after first trade · ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`, R.x + pad, R.y + 164 * s);
+      ctx.fillStyle = '#8a8a8a';
+      ctx.fillText(`+${fmtDur(t - m.T0)} after first trade · ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`, R.x + pad, R.y + 164 * s);
     }
   }
 
@@ -227,7 +226,7 @@ export class Renderer {
     const kNow = Math.min(NC - 1, Math.floor(u * NC));
 
     ctx.fillStyle = COL.panel;
-    roundRect(ctx, R.x - 10 * s, R.y - 10 * s, R.w + 20 * s, R.h + 20 * s, 18 * s);
+    roundRect(ctx, R.x - 10 * s, R.y - 10 * s, R.w + 20 * s, R.h + 20 * s, 0);
     ctx.fill();
 
     // candles
@@ -314,7 +313,7 @@ export class Renderer {
     const last = m.trades[Math.max(0, idx - 1)];
     if (last) {
       const y = yOf(last.price);
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.setLineDash([4 * s, 6 * s]); ctx.lineWidth = 1.5 * s;
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.setLineDash([4 * s, 6 * s]); ctx.lineWidth = 1.5 * s;
       ctx.beginPath(); ctx.moveTo(R.x, y); ctx.lineTo(R.x + R.w, y); ctx.stroke(); ctx.setLineDash([]);
     }
 
@@ -334,7 +333,7 @@ export class Renderer {
         else { ctx.moveTo(x, y - 6 * s); ctx.lineTo(x - d, y - 6 * s - d * 1.4); ctx.lineTo(x + d, y - 6 * s - d * 1.4); }
         ctx.fill();
         if (tr === firstBuy || tr === lastSell) {
-          ctx.font = `800 ${20 * s}px ${FONT}`;
+          ctx.font = `600 ${20 * s}px ${FONT}`;
           const label = buy ? 'YOU BUY' : 'YOU SELL';
           const tw = ctx.measureText(label).width;
           ctx.textAlign = 'left';
@@ -346,9 +345,9 @@ export class Renderer {
 
     // in-chart watermark (survives cropping)
     ctx.save();
-    ctx.globalAlpha = 0.16;
-    ctx.fillStyle = '#fff';
-    ctx.font = `900 ${30 * s}px ${FONT}`;
+    ctx.globalAlpha = 0.14;
+    ctx.fillStyle = '#000';
+    ctx.font = `600 ${30 * s}px ${FONT}`;
     ctx.textAlign = 'left';
     ctx.fillText('▶ JEETS', R.x + 14 * s, R.y + PH - 16 * s);
     ctx.restore();
@@ -358,7 +357,7 @@ export class Renderer {
     const { ctx, m, s, L } = this;
     const R = L.bubbles;
     ctx.fillStyle = COL.panel;
-    roundRect(ctx, R.x - 10 * s, R.y - 10 * s, R.w + 20 * s, R.h + 20 * s, 18 * s);
+    roundRect(ctx, R.x - 10 * s, R.y - 10 * s, R.w + 20 * s, R.h + 20 * s, 0);
     ctx.fill();
     const flashU = this.live ? 0.02 : 0.45 / CLIP.body;
     const now = performance.now();
@@ -384,13 +383,13 @@ export class Renderer {
       const tags = b.w.tags;
       if (tags.has('you') || tags.has('sniper') || tags.has('earliest') || tags.has('cluster') || flash > 0.5) {
         ctx.lineWidth = (tags.has('you') ? 5 : 3) * s;
-        ctx.strokeStyle = tags.has('you') ? COL.you : tags.has('sniper') || tags.has('earliest') ? COL.gold : tags.has('cluster') ? COL.purple : '#fff';
+        ctx.strokeStyle = tags.has('you') ? COL.you : tags.has('sniper') || tags.has('earliest') ? COL.gold : tags.has('cluster') ? COL.purple : COL.ink;
         ctx.beginPath(); ctx.arc(b.x, b.y, r * (1 + flash * 0.18) + 2 * s, 0, Math.PI * 2); ctx.stroke();
       }
       if (r > 22 * s || tags.has('you')) {
-        ctx.fillStyle = '#fff';
+        ctx.fillStyle = COL.ink;
         ctx.textAlign = 'center';
-        ctx.font = `800 ${Math.max(14 * s, Math.min(30 * s, r * 0.45))}px ${FONT}`;
+        ctx.font = `600 ${Math.max(14 * s, Math.min(30 * s, r * 0.45))}px ${FONT}`;
         ctx.fillText(tags.has('you') ? 'YOU' : `#${id}`, b.x, b.y + 6 * s);
       }
     }
@@ -428,30 +427,28 @@ export class Renderer {
       const tr = m.trades[Math.max(0, m.idxAtU(u) - 1)];
       if (!tr || u <= 0) return;
       const w = m.walletMap.get(tr.wallet);
-      ctx.font = `600 ${26 * s}px ${MONO}`;
+      ctx.font = `500 ${26 * s}px ${MONO}`;
       ctx.textAlign = 'left';
-      ctx.fillStyle = tr.side === 'buy' ? COL.up : COL.down;
+      ctx.fillStyle = tr.side === 'buy' ? COL.upInk : COL.down;
       ctx.fillText(`${tr.side === 'buy' ? 'BUY ' : 'SELL'} ${fmtUsd(tr.usd).padStart(7)}  wallet #${w.id}`, R.x + 10 * s, R.y + R.h / 2 + 10 * s);
       return;
     }
     const col = KIND_COL[cap.kind] || COL.text;
-    const pop = Math.min(1, age / 0.18);
-    const scale = 0.85 + 0.15 * easeOutBack(pop);
+    const slide = (1 - Math.min(1, age / 0.25)) ** 3;
     ctx.save();
-    ctx.globalAlpha = Math.min(1, age / 0.12);
-    ctx.translate(R.x + R.w / 2, R.y + R.h / 2);
-    ctx.scale(scale, scale);
+    ctx.globalAlpha = Math.min(1, age / 0.15);
+    ctx.translate(R.x + R.w / 2 + slide * 40 * s, R.y + R.h / 2);
+    ctx.fillStyle = COL.panel;
+    ctx.fillRect(-R.w / 2, -R.h / 2, R.w, R.h);
     ctx.fillStyle = col;
-    roundRect(ctx, -R.w / 2, -R.h / 2, 14 * s, R.h, 7 * s); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.05)';
-    roundRect(ctx, -R.w / 2 + 22 * s, -R.h / 2, R.w - 22 * s, R.h, 14 * s); ctx.fill();
+    ctx.fillRect(-R.w / 2, -R.h / 2, 14 * s, R.h);
     ctx.textAlign = 'left';
-    ctx.fillStyle = col;
-    ctx.font = `700 ${22 * s}px ${MONO}`;
-    ctx.fillText(this.live ? 'LIVE' : `+${fmtDur(cap.t - m.T0)}`, -R.w / 2 + 44 * s, -R.h / 2 + 38 * s);
+    ctx.fillStyle = COL.dim;
+    ctx.font = `500 ${22 * s}px ${FONT}`;
+    ctx.fillText(this.live ? 'Live' : `${labelOf(cap.kind)} · +${fmtDur(cap.t - m.T0)}`, -R.w / 2 + 44 * s, -R.h / 2 + 40 * s);
     ctx.fillStyle = COL.text;
-    const size = fitFont(ctx, cap.text, R.w - 80 * s, 52 * s, 24 * s, FONT, 900);
-    ctx.font = `900 ${size}px ${FONT}`;
+    const size = fitFont(ctx, cap.text, R.w - 80 * s, 54 * s, 24 * s, FONT, 500);
+    ctx.font = `500 ${size}px ${FONT}`;
     ctx.fillText(cap.text, -R.w / 2 + 44 * s, -R.h / 2 + 38 * s + size + 10 * s);
     ctx.restore();
 
@@ -470,15 +467,16 @@ export class Renderer {
   drawFooter() {
     const { ctx, m, s, L } = this;
     const R = L.footer;
-    ctx.fillStyle = '#000';
+    ctx.fillStyle = COL.ink;
     ctx.fillRect(R.x, R.y, R.w, R.h);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.fillStyle = COL.text;
-    ctx.font = `900 ${30 * s}px ${FONT}`;
-    ctx.fillText('▶ JEETS', R.x + 40 * s, R.y + R.h / 2);
+    drawMark(ctx, R.x + 40 * s, R.y + R.h / 2 - 15 * s, 30 * s);
+    ctx.fillStyle = '#fff';
+    ctx.font = `600 ${28 * s}px ${FONT}`;
+    ctx.fillText('JEETS', R.x + 84 * s, R.y + R.h / 2 + 1);
     ctx.textAlign = 'right';
-    ctx.fillStyle = COL.dim;
+    ctx.fillStyle = '#8a8a8a';
     ctx.font = `500 ${18 * s}px ${FONT}`;
     ctx.fillText(`Replay any coin at ${this.brand} · data: CoinGecko API`, R.x + R.w - 40 * s, R.y + R.h / 2 - 12 * s);
     ctx.fillText('Behaviour labels, not accusations · NFA', R.x + R.w - 40 * s, R.y + R.h / 2 + 14 * s);
@@ -490,18 +488,18 @@ export class Renderer {
     const a = c < CLIP.intro - 0.3 ? 1 : Math.max(0, 1 - (c - (CLIP.intro - 0.3)) / 0.7);
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.fillStyle = 'rgba(7,9,13,0.92)';
+    ctx.fillStyle = COL.ink;
     ctx.fillRect(0, 0, W, H);
     ctx.textAlign = 'center';
-    ctx.fillStyle = COL.dim;
-    ctx.font = `700 ${34 * s}px ${MONO}`;
-    ctx.fillText('INSTANT REPLAY', W / 2, H / 2 - 110 * s);
-    ctx.fillStyle = COL.text;
+    ctx.fillStyle = '#8a8a8a';
+    ctx.font = `400 ${32 * s}px ${FONT}`;
+    ctx.fillText('Replay', W / 2, H / 2 - 110 * s);
+    ctx.fillStyle = '#fff';
     const sym = '$' + (m.meta.symbol || '???').toUpperCase();
-    ctx.font = `900 ${fitFont(ctx, sym, W * 0.85, 160 * s, 60 * s, FONT, 900)}px ${FONT}`;
+    ctx.font = `300 ${fitFont(ctx, sym, W * 0.85, 170 * s, 60 * s, FONT, 300)}px ${FONT}`;
     ctx.fillText(sym, W / 2, H / 2 + 30 * s);
-    ctx.font = `600 ${28 * s}px ${MONO}`;
-    ctx.fillStyle = COL.dim;
+    ctx.font = `400 ${28 * s}px ${FONT}`;
+    ctx.fillStyle = '#8a8a8a';
     ctx.fillText(`${fmtDur(m.span)} · ${m.n.toLocaleString()} trades · ${m.wallets.length.toLocaleString()} wallets`, W / 2, H / 2 + 100 * s);
     ctx.restore();
   }
@@ -510,24 +508,24 @@ export class Renderer {
     const { ctx, m, W, H, s } = this;
     const a = Math.min(1, t / 0.5);
     ctx.save();
-    ctx.globalAlpha = a * 0.9;
-    ctx.fillStyle = '#05070a';
-    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = a * 0.97;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, this.L.header.y + this.L.header.h, W, this.L.footer.y - this.L.header.y - this.L.header.h);
     ctx.globalAlpha = a;
     const col = VERDICT_COL[m.verdict] || COL.text;
-    // stamp
-    ctx.save();
-    ctx.translate(W / 2, H * 0.3);
-    ctx.rotate(-0.08);
-    const sc = 1 + 0.6 * Math.max(0, 1 - t / 0.35);
-    ctx.scale(sc, sc);
-    ctx.strokeStyle = col; ctx.lineWidth = 8 * s;
-    ctx.font = `900 ${fitFont(ctx, m.verdict, W * 0.8, 120 * s, 40 * s, FONT, 900)}px ${FONT}`;
-    const tw = ctx.measureText(m.verdict).width;
-    roundRect(ctx, -tw / 2 - 40 * s, -95 * s, tw + 80 * s, 140 * s, 16 * s); ctx.stroke();
-    ctx.fillStyle = col; ctx.textAlign = 'center';
-    ctx.fillText(m.verdict, 0, 15 * s);
-    ctx.restore();
+    const x0 = W * 0.08, x1 = W * 0.92;
+    // verdict word with a heavy edge bar, sliding in
+    const slide = (1 - Math.min(1, t / 0.35)) ** 3;
+    const vy = this.L.header.y + this.L.header.h + (this.format === 'vertical' ? 150 : 70) * s;
+    ctx.fillStyle = COL.dim;
+    ctx.font = `400 ${28 * s}px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('Verdict', x0, vy - 20 * s);
+    ctx.fillStyle = col;
+    ctx.fillRect(x0, vy, 16 * s, 120 * s);
+    ctx.fillStyle = COL.text;
+    ctx.font = `400 ${fitFont(ctx, m.verdict, x1 - x0 - 50 * s, 120 * s, 40 * s, FONT, 400)}px ${FONT}`;
+    ctx.fillText(m.verdict, x0 + 44 * s - slide * 60 * s, vy + 100 * s);
 
     const st = m.stats;
     const lines = [
@@ -545,24 +543,48 @@ export class Renderer {
       const u = m.userStats;
       lines.push(['YOU', `${u.pnlUsd >= 0 ? '+' : ''}${fmtUsd(u.pnlUsd)} (${fmtUsd(u.buyUsd)} in, ${fmtUsd(u.sellUsd)} out${u.heldUsd > 1 ? `, ${fmtUsd(u.heldUsd)} held` : ''})`]);
     }
-    const x0 = W * 0.1, x1 = W * 0.9;
-    let y = H * 0.3 + 160 * s;
-    const step = Math.min(70 * s, (H * 0.88 - y) / lines.length);
+    let y = vy + 200 * s;
+    const bottom = this.L.footer.y - 70 * s;
+    const step = Math.min(78 * s, (bottom - y) / lines.length);
     for (const [k, v] of lines) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.09)'; ctx.lineWidth = 2 * s;
+      ctx.beginPath(); ctx.moveTo(x0, y - step * 0.62); ctx.lineTo(x1, y - step * 0.62); ctx.stroke();
+      if (k === 'YOU') { ctx.fillStyle = COL.you; ctx.fillRect(x0 - 24 * s, y - step * 0.62, 10 * s, step); }
       ctx.textAlign = 'left'; ctx.fillStyle = k === 'YOU' ? COL.you : COL.dim;
-      ctx.font = `700 ${26 * s}px ${MONO}`;
-      ctx.fillText(k.toUpperCase(), x0, y);
+      ctx.font = `400 ${28 * s}px ${FONT}`;
+      ctx.fillText(k === 'YOU' ? 'Your trade' : k, x0, y);
       ctx.textAlign = 'right'; ctx.fillStyle = COL.text;
-      ctx.font = `800 ${fitFont(ctx, v, (x1 - x0) * 0.62, 32 * s, 18 * s, FONT, 800)}px ${FONT}`;
+      ctx.font = `500 ${fitFont(ctx, v, (x1 - x0) * 0.64, 34 * s, 18 * s, FONT, 500)}px ${FONT}`;
       ctx.fillText(v, x1, y);
       y += step;
     }
-    ctx.textAlign = 'center';
+    ctx.textAlign = 'left';
     ctx.fillStyle = COL.dim;
-    ctx.font = `600 ${24 * s}px ${MONO}`;
-    ctx.fillText(`CA ${m.meta.address}`.slice(0, 60), W / 2, H * 0.9);
+    ctx.font = `500 ${22 * s}px ${MONO}`;
+    ctx.fillText(m.meta.address.slice(0, 60), x0, this.L.footer.y - 30 * s);
     ctx.restore();
   }
+}
+
+const LABELS = { snipers: 'Opening block', ath: 'All-time high', dump: 'Big sell', exit: 'Early wallet out', crash: 'Crash', lp_remove: 'Liquidity pulled', lp_add: 'Liquidity added', cluster: 'Same-block buyers', you: 'Your trade' };
+const labelOf = (k) => LABELS[k] || '';
+
+// "$2.94M": integer part in `a`, the tail in grey `b`, right-aligned at x.
+function drawMoney(ctx, text, x, y, font, a, b) {
+  ctx.font = font;
+  const k = text.search(/[.,]/);
+  const head = k < 0 ? text : text.slice(0, k), tail = k < 0 ? '' : text.slice(k);
+  const wt = ctx.measureText(tail).width;
+  ctx.textAlign = 'right';
+  ctx.fillStyle = b; ctx.fillText(tail, x, y);
+  ctx.fillStyle = a; ctx.fillText(head, x - wt, y);
+}
+
+// The JEETS checker mark.
+function drawMark(ctx, x, y, d) {
+  const c = d / 3.3;
+  ctx.fillStyle = '#f5b800';
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) if ((i + j) % 2 === 0) ctx.fillRect(x + i * c * 1.15, y + j * c * 1.15, c, c);
 }
 
 function drawAvatar(ctx, img, sym, x, y, d) {
@@ -581,14 +603,14 @@ function drawAvatar(ctx, img, sym, x, y, d) {
     ctx.fillStyle = g;
     ctx.fillRect(x, y, d, d);
     ctx.fillStyle = '#fff';
-    ctx.font = `900 ${d * 0.42}px ${FONT}`;
+    ctx.font = `600 ${d * 0.42}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText((sym || '?').slice(0, 2).toUpperCase(), x + d / 2, y + d / 2 + 2);
     ctx.textBaseline = 'alphabetic';
   }
   ctx.restore();
-  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2);

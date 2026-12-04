@@ -113,6 +113,10 @@ export class CoinGecko {
     return this.get(`/onchain/networks/${NET}/trending_pools`, { include: 'base_token' });
   }
 
+  ohlcv(pool, timeframe = 'minute', aggregate = 5, limit = 96) {
+    return this.get(`/onchain/networks/${NET}/pools/${pool}/ohlcv/${timeframe}`, { aggregate, limit, currency: 'usd' });
+  }
+
   newPools() {
     return this.get(`/onchain/networks/${NET}/new_pools`, { include: 'base_token' });
   }

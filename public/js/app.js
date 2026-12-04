@@ -40,6 +40,26 @@ function onSeg(segId, attr, fn) {
   });
 }
 
+// "$2.94M" -> <span class=i>$2</span><span class=d>.94M</span>  (grey tail, like a terminal quote)
+function money(el, text) {
+  el.textContent = '';
+  const k = text.search(/[.,]/);
+  const i = document.createElement('span'); i.className = 'i';
+  i.textContent = k < 0 ? text : text.slice(0, k);
+  el.appendChild(i);
+  if (k >= 0) { const d = document.createElement('span'); d.className = 'd'; d.textContent = text.slice(k); el.appendChild(d); }
+}
+
+function setDir(el, v) { el.className = 'dir' + (v > 0 ? ' up' : v < 0 ? ' down' : ''); }
+
+// Soft colour wash behind a pane, like a heat map cell: gold when up, red when down.
+function wash(el, v, at = '70% 35%') {
+  const a = Math.min(0.55, Math.abs(v) / 100 * 0.6 + 0.12);
+  const c = v >= 0 ? `rgba(245,184,0,${a})` : `rgba(240,52,47,${a * 0.8})`;
+  const c2 = v >= 0 ? `rgba(255,226,130,${a * 0.5})` : `rgba(255,170,120,${a * 0.6})`;
+  el.style.setProperty('--wash', `radial-gradient(60% 45% at ${at}, ${c}, transparent 70%), radial-gradient(45% 40% at 20% 85%, ${c2}, transparent 70%)`);
+}
+
 const imgUrl = (u) => (u && /^https:\/\//.test(u) && !/missing/.test(u) ? `/img?u=${encodeURIComponent(u)}` : '');
 
 function avatarEl(src, sym, cls = 'avatar') {
@@ -56,8 +76,8 @@ function avatarEl(src, sym, cls = 'avatar') {
   d.className = cls;
   let h = 0;
   for (const ch of sym || '?') h = (h * 31 + ch.charCodeAt(0)) % 360;
-  d.style.background = `linear-gradient(135deg,hsl(${h},80%,55%),hsl(${(h + 60) % 360},80%,35%))`;
-  d.textContent = (sym || '?').slice(0, 2).toUpperCase();
+  if (cls !== 'ic') d.style.background = `linear-gradient(135deg,hsl(${h},80%,55%),hsl(${(h + 60) % 360},80%,35%))`;
+  d.textContent = (sym || '?').slice(0, cls === 'ic' ? 1 : 2).toUpperCase();
   return d;
 }
 
@@ -93,7 +113,9 @@ function friendlyError(e) {
 function showView(v) {
   $('home').hidden = v !== 'home';
   $('replay').hidden = v !== 'replay';
-  document.querySelector('.tabs a[data-home]').classList.toggle('on', v === 'home');
+  $('homeControls').hidden = v !== 'home';
+  $('replayControls').hidden = v !== 'replay';
+  $('navTrenches').classList.toggle('on', v === 'home');
   if (v === 'home') { stopLive(); pause(); loadBoard(); }
   window.scrollTo({ top: 0 });
 }
@@ -105,8 +127,12 @@ document.addEventListener('click', (e) => {
     history.pushState(null, '', location.pathname);
     showView('home');
   }
-  const h = e.target.closest('[data-how]');
-  if (h && !$('home').hidden) { e.preventDefault(); $('how').scrollIntoView({ behavior: 'smooth' }); }
+  const h = e.target.closest('[data-about]');
+  if (h) {
+    e.preventDefault();
+    if ($('home').hidden) { history.pushState(null, '', location.pathname); showView('home'); }
+    setTimeout(() => $('about').scrollIntoView({ behavior: 'smooth' }), 50);
+  }
 });
 
 window.addEventListener('popstate', route);
@@ -127,7 +153,7 @@ function go(ca) {
   openReplay(ca, { push: true });
 }
 
-for (const [form, input] of [['navSearch', 'navQ'], ['heroSearch', 'heroQ']]) {
+for (const [form, input] of [['navSearch', 'navQ']]) {
   $(form).addEventListener('submit', (e) => { e.preventDefault(); go($(input).value); });
   // Prefetch on paste: the token lookup is already in flight before the user hits Replay.
   $(input).addEventListener('input', () => {
@@ -136,128 +162,174 @@ for (const [form, input] of [['navSearch', 'navQ'], ['heroSearch', 'heroQ']]) {
   });
 }
 
-// ================================================================ board
+// ================================================================ trenches (heat panels)
 
-let boardKind = 'new', boardTimer = null, boardData = { new: null, trending: null };
+const board = { data: { new: null, trending: null }, filter: 'all', tf: 'h1', sort: 'rank', timer: null, featKey: '' };
 
-onSeg('boardSeg', 'k', (k) => { boardKind = k; renderBoard(); });
+onSeg('filterSeg', 'f', (f) => { board.filter = f; renderBoard(); });
+$('tfSel').onchange = () => { board.tf = $('tfSel').value; renderBoard(); };
+$('sortSel').onchange = () => { board.sort = $('sortSel').value; renderBoard(); };
+$('resetBtn').onclick = () => {
+  board.filter = 'all'; board.tf = 'h1'; board.sort = 'rank';
+  segSelect('filterSeg', 'f', 'all'); $('tfSel').value = 'h1'; $('sortSel').value = 'rank';
+  renderBoard();
+};
 
 function poolBaseAddr(p) { return p?.relationships?.base_token?.data?.id?.replace(/^solana_/, ''); }
 
 function rowsFrom(res) {
   const inc = new Map((res.included || []).map((x) => [x.id, x.attributes]));
-  return (res.data || []).map((p) => {
+  return (res.data || []).map((p, rank) => {
     const a = p.attributes;
-    const bid = p.relationships?.base_token?.data?.id;
-    const tk = inc.get(bid) || {};
-    const sym = tk.symbol || (a.name || '').split(' / ')[0];
+    const tk = inc.get(p.relationships?.base_token?.data?.id) || {};
     return {
-      ca: poolBaseAddr(p), sym, name: tk.name || a.name, img: imgUrl(tk.image_url),
+      rank, ca: poolBaseAddr(p), pool: a.address,
+      sym: tk.symbol || (a.name || '').split(' / ')[0], name: tk.name || a.name, img: imgUrl(tk.image_url),
       dex: p.relationships?.dex?.data?.id || '',
       age: Date.now() - Date.parse(a.pool_created_at),
+      price: +a.base_token_price_usd || 0,
       mcap: +a.market_cap_usd || +a.fdv_usd || 0, liq: +a.reserve_in_usd || 0,
-      vol1h: +a.volume_usd?.h1 || 0,
-      buys: a.transactions?.h1?.buys ?? 0, sells: a.transactions?.h1?.sells ?? 0,
-      m5: a.price_change_percentage?.m5, h1: a.price_change_percentage?.h1, h24: a.price_change_percentage?.h24,
+      vol: { m5: +a.volume_usd?.m5 || 0, h1: +a.volume_usd?.h1 || 0, h24: +a.volume_usd?.h24 || 0 },
+      tx: a.transactions?.h1 || {},
+      chg: { m5: num(a.price_change_percentage?.m5), h1: num(a.price_change_percentage?.h1), h24: num(a.price_change_percentage?.h24) },
     };
   }).filter((r) => r.ca);
 }
+const num = (v) => (v === null || v === undefined || v === '' ? null : +v);
 
 async function loadBoard() {
-  clearInterval(boardTimer);
-  boardTimer = setInterval(() => { if (!$('home').hidden && !document.hidden) loadBoard(); }, 30_000);
-  if (!boardData.new) renderSkeleton();
+  clearInterval(board.timer);
+  board.timer = setInterval(() => { if (!$('home').hidden && !document.hidden) loadBoard(); }, 30_000);
+  if (!board.data.new) renderSkeleton();
   try {
     const [n, t] = await Promise.all([api.newPools(), api.trendingPools()]);
-    boardData = { new: rowsFrom(n), trending: rowsFrom(t) };
-    $('boardUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    board.data = { new: rowsFrom(n), trending: rowsFrom(t) };
     renderBoard();
-    renderTicker();
   } catch {
-    if (!boardData.new) {
-      $('boardRows').innerHTML = '<div class="board-empty">Couldn’t load the trenches right now. <button class="btn sm" id="boardRetry">Retry</button></div>';
-      $('boardRetry').onclick = loadBoard;
+    if (!board.data.new) {
+      for (const id of ['trendRows', 'newRows']) $(id).innerHTML = '<div class="rows-empty">Couldn’t load pairs right now. <button class="line-btn" data-retry>Try again</button></div>';
+      for (const b of document.querySelectorAll('[data-retry]')) b.onclick = loadBoard;
     }
   }
 }
 
 function renderSkeleton() {
-  const rows = $('boardRows');
-  rows.textContent = '';
-  for (let i = 0; i < 8; i++) {
-    const r = document.createElement('div');
-    r.className = 'tr';
-    r.innerHTML = '<span class="tok"><span class="avatar skel" style="width:34px;height:34px;border-radius:50%"></span><span class="skel" style="width:110px"></span></span>' + '<span class="skel"></span>'.repeat(8) + '<span></span>';
-    for (const s of r.querySelectorAll('span.skel')) if (!s.style.width) s.style.width = '70%';
-    rows.appendChild(r);
+  for (const id of ['trendRows', 'newRows']) {
+    const box = $(id);
+    box.textContent = '';
+    for (let i = 0; i < 7; i++) {
+      const r = document.createElement('div');
+      r.className = 'r';
+      r.innerHTML = `<span class="skel" style="width:${40 + (i * 13) % 35}%"></span><span></span><span class="skel" style="width:110px"></span>`;
+      box.appendChild(r);
+    }
   }
+}
+
+function view(list) {
+  const tf = board.tf;
+  let out = list.filter((r) => board.filter === 'all' || (board.filter === 'up' ? r.chg[tf] > 0 : r.chg[tf] < 0));
+  const by = { rank: (r) => r.rank, mcap: (r) => -r.mcap, vol: (r) => -r.vol[tf], chg: (r) => -(r.chg[tf] ?? -1e9), age: (r) => r.age }[board.sort];
+  out = [...out].sort((a, b) => by(a) - by(b));
+  if (board.filter === 'down' && board.sort === 'rank') out.sort((a, b) => (a.chg[tf] ?? 0) - (b.chg[tf] ?? 0));
+  return out;
 }
 
 function renderBoard() {
-  let list;
-  if (boardKind === 'dumping') {
-    const seen = new Set();
-    list = [...(boardData.new || []), ...(boardData.trending || [])]
-      .filter((r) => (seen.has(r.ca) ? false : seen.add(r.ca)) && +r.h24 < -30)
-      .sort((a, b) => +a.h24 - +b.h24);
-  } else list = boardData[boardKind] || [];
-  const rows = $('boardRows');
-  rows.textContent = '';
-  if (!list.length) { rows.innerHTML = '<div class="board-empty">Nothing here right now. The trenches are quiet.</div>'; return; }
-  for (const r of list.slice(0, 20)) {
+  const tf = board.tf;
+  const trend = view(board.data.trending || []);
+  const fresh = view(board.data.new || []);
+  renderRows($('trendRows'), trend.slice(0, 9), true);
+  renderRows($('newRows'), fresh.slice(0, 14), false);
+  const avg = (l) => (l.length ? l.reduce((s, r) => s + (r.chg[tf] || 0), 0) / l.length : 0);
+  const ta = avg(trend.slice(0, 9)), na = avg(fresh.slice(0, 14));
+  setDir($('tDir'), ta); setDir($('nDir'), na);
+  wash($('trendPane'), ta, '75% 30%');
+  wash($('newPane'), na, '30% 60%');
+  renderFeatured(trend[0] || fresh[0]);
+}
+
+function renderRows(box, list, big) {
+  box.textContent = '';
+  if (!list.length) {
+    box.innerHTML = `<div class="rows-empty">${board.filter === 'down' ? 'Nothing is dumping here right now.' : board.filter === 'up' ? 'Nothing is pumping here right now.' : 'No pairs to show yet.'}</div>`;
+    return;
+  }
+  const tf = board.tf;
+  const maxV = Math.max(1, ...list.map((r) => r.vol[tf]));
+  for (const r of list) {
+    const c = r.chg[tf];
     const el = document.createElement('div');
-    el.className = 'tr row';
-    const tok = document.createElement('span');
-    tok.className = 'tok';
-    tok.appendChild(avatarEl(r.img, r.sym));
-    const tt = document.createElement('span');
-    tt.className = 'tok-t';
-    tt.innerHTML = '<span class="tok-s"></span><span class="tok-n"></span>';
-    tt.firstChild.textContent = r.sym;
-    if (r.dex) { const d = document.createElement('span'); d.className = 'dex'; d.textContent = r.dex.replace(/[-_]/g, ' ').slice(0, 10); tt.firstChild.appendChild(d); }
-    tt.lastChild.textContent = r.name;
-    tok.appendChild(tt);
-    el.appendChild(tok);
-    const cell = (txt, cls = 'num') => { const s = document.createElement('span'); s.className = cls; s.textContent = txt; el.appendChild(s); return s; };
-    cell(fmtAge(r.age), 'age');
-    cell(fmtUsd(r.mcap));
-    cell(fmtUsd(r.liq));
-    cell(fmtUsd(r.vol1h), 'num hide-sm');
-    const tx = cell('', 'txn hide-sm');
-    tx.innerHTML = `<span class="up">${r.buys}</span> / <span class="down">${r.sells}</span>`;
-    el.appendChild(pctSpan(r.m5));
-    el.appendChild(pctSpan(r.h1));
-    const p24 = pctSpan(r.h24); p24.classList.add('hide-sm'); el.appendChild(p24);
-    const b = document.createElement('button');
-    b.className = 'replay-pill';
-    b.textContent = '▶ Replay';
-    el.appendChild(b);
-    el.onclick = () => {
-      state.win = boardKind === 'new' ? 'auto' : 'R24h';
-      segSelect('winSeg', 'w', state.win);
-      go(r.ca);
-    };
-    rows.appendChild(el);
+    el.className = 'r ' + (c > 0 ? 'up' : c < 0 ? 'down' : '');
+    // Heat-map rhythm: busier pairs get taller rows.
+    el.style.setProperty('--h', Math.round((big ? 72 : 62) + Math.sqrt(r.vol[tf] / maxV) * (big ? 70 : 30)) + 'px');
+    const nm = document.createElement('div');
+    nm.className = 'nm';
+    nm.appendChild(avatarEl(r.img, r.sym, 'ic'));
+    const b = document.createElement('b'); b.textContent = r.sym; nm.appendChild(b);
+    el.appendChild(nm);
+    const pill = document.createElement('span');
+    pill.className = 'pill ' + (c > 0 ? 'up' : c < 0 ? 'down' : 'flat');
+    pill.textContent = c === null ? '—' : `${c > 0 ? '+' : ''}${Math.abs(c) >= 100 ? c.toFixed(0) : c.toFixed(1)}%`;
+    el.appendChild(pill);
+    const pr = document.createElement('div');
+    pr.className = 'price';
+    money(pr, fmtUsd(r.mcap));
+    el.appendChild(pr);
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    sub.textContent = `${fmtAge(r.age)} old · liq ${fmtUsd(r.liq)} · vol ${fmtUsd(r.vol[tf])}`;
+    el.appendChild(sub);
+    el.title = `${r.name} · click to replay`;
+    el.onclick = () => openFromBoard(r, big);
+    box.appendChild(el);
   }
 }
 
-function renderTicker() {
-  const list = (boardData.trending || []).slice(0, 16);
-  if (!list.length) return;
-  const track = $('tickerTrack');
-  track.textContent = '';
-  for (let pass = 0; pass < 2; pass++) {
-    for (const r of list) {
-      const t = document.createElement('span');
-      t.className = 'tk';
-      t.appendChild(avatarEl(r.img, r.sym));
-      t.appendChild(document.createTextNode(r.sym));
-      const p = pctSpan(r.h24); p.classList.add('pct'); t.appendChild(p);
-      t.onclick = () => go(r.ca);
-      track.appendChild(t);
-    }
-  }
-  $('ticker').hidden = false;
+function openFromBoard(r, trending) {
+  state.win = trending && r.age > 86_400_000 ? 'R24h' : 'auto';
+  segSelect('winSeg', 'w', state.win);
+  go(r.ca);
+}
+
+async function renderFeatured(r) {
+  if (!r) return;
+  const tf = board.tf, c = r.chg[tf];
+  $('fSym').textContent = r.sym;
+  $('fName').textContent = r.name;
+  setDir($('fDir'), c);
+  money($('fPrice'), fmtUsd(r.mcap));
+  const meta = $('fMeta');
+  meta.textContent = '';
+  const kv = (k, v, cls = '') => { const d = document.createElement('div'); d.innerHTML = '<dt></dt><dd></dd>'; d.firstChild.textContent = k; d.lastChild.textContent = v; if (cls) d.lastChild.className = cls; meta.appendChild(d); };
+  kv(`Change ${({ m5: '5m', h1: '1h', h24: '24h' })[tf]}`, c === null ? '—' : `${c > 0 ? '+' : ''}${c.toFixed(1)}%`, c > 0 ? 'up-t' : c < 0 ? 'down-t' : '');
+  kv('Price', fmtUsd(r.price, true));
+  kv('Liquidity', fmtUsd(r.liq));
+  kv('Buys / sells 1h', `${r.tx.buys ?? '—'} / ${r.tx.sells ?? '—'}`);
+  kv('Age', fmtAge(r.age));
+  wash($('featPane'), c ?? 0, '40% 70%');
+  $('fReplay').onclick = () => openFromBoard(r, true);
+  if (board.featKey === r.pool) return;
+  board.featKey = r.pool;
+  $('fSpark').innerHTML = '';
+  try {
+    const res = await api.ohlcv(r.pool, 'minute', 15, 96);
+    if (board.featKey !== r.pool) return;
+    drawSpark($('fSpark'), (res.data?.attributes?.ohlcv_list || []).slice().reverse());
+  } catch { /* chart is decoration; skip quietly */ }
+}
+
+function drawSpark(svg, rows) {
+  if (rows.length < 3) return;
+  const W = 400, H = 150;
+  const closes = rows.map((x) => +x[4]), vols = rows.map((x) => +x[5]);
+  const lo = Math.min(...closes), hi = Math.max(...closes), vmax = Math.max(1, ...vols);
+  const lx = (i) => (i / (rows.length - 1)) * W;
+  const ly = (p) => H * 0.62 - ((Math.log(p) - Math.log(lo)) / (Math.log(hi) - Math.log(lo) || 1)) * H * 0.45;
+  let bars = '';
+  vols.forEach((v, i) => { const h = 18 + (v / vmax) * H * 0.55; bars += `<line class="vol" x1="${lx(i).toFixed(1)}" x2="${lx(i).toFixed(1)}" y1="${H}" y2="${(H - h).toFixed(1)}"/>`; });
+  const d = closes.map((p, i) => `${i ? 'L' : 'M'}${lx(i).toFixed(1)},${ly(p).toFixed(1)}`).join('');
+  svg.innerHTML = `${bars}<path class="ln" d="${d}"/>`;
 }
 
 // ================================================================ loading pipeline
@@ -301,18 +373,12 @@ function windowRange(key, launchAt) {
 function fillTokenCard(meta) {
   $('tSym').textContent = '$' + (meta.symbol || '').toUpperCase();
   $('tName').textContent = meta.name || '';
-  $('tCaText').textContent = shortAddr(meta.address, 6);
-  const av = $('tAvatar');
-  const fresh = avatarEl(meta.img, meta.symbol, 'avatar lg');
-  fresh.id = 'tAvatar';
-  av.replaceWith(fresh);
-  const chips = $('tChips');
-  chips.textContent = '';
-  const chip = (t, cls = '') => { const c = document.createElement('span'); c.className = 'chip ' + cls; c.textContent = t; chips.appendChild(c); };
-  chip('Solana');
-  if (meta.dex) chip(meta.dex.replace(/[-_]/g, ' '));
-  if (meta.launchAt) chip(fmtAge(Date.now() - meta.launchAt) + ' old');
-  if (meta.truncated) chip('Partial window', 'warn');
+  const bits = ['Solana'];
+  if (meta.dex) bits.push(meta.dex.replace(/[-_]/g, ' '));
+  if (meta.launchAt) bits.push(fmtAge(Date.now() - meta.launchAt) + ' old');
+  $('tSub').textContent = bits.join(' · ');
+  $('tCaText').textContent = shortAddr(meta.address, 8);
+  $('sPool').textContent = meta.pool ? shortAddr(meta.pool, 4) + (meta.truncated ? ' · partial' : '') : '—';
 }
 
 async function loadAvatar(meta) {
@@ -418,10 +484,13 @@ async function openReplay(ca, { push = true } = {}) {
 }
 
 function resetPanels() {
-  $('tSym').textContent = '—'; $('tName').textContent = 'Loading…'; $('tCaText').textContent = '—';
-  for (const k of ['sMcap', 'sAth', 'sVol', 'sTrades', 'sWallets', 'sHold']) $(k).textContent = '—';
-  $('vBadge').textContent = '—'; $('vBadge').className = 'vc-badge'; $('vRisk').style.width = '0';
-  $('vFlags').textContent = ''; $('moments').innerHTML = ''; $('momCount').textContent = '';
+  $('tSym').textContent = '—'; $('tName').textContent = 'Loading'; $('tSub').textContent = 'Solana'; $('tCaText').textContent = '—';
+  for (const k of ['sAth', 'sVol', 'sTrades', 'sWallets', 'sHold', 'sPool']) $(k).textContent = '—';
+  money($('sMcap'), '—');
+  setDir($('tokDir'), 0);
+  $('tokPane').style.removeProperty('--wash');
+  $('vBadge').textContent = '—'; $('vBadge').className = 'v-word'; $('vRisk').style.width = '0'; $('vRiskTxt').textContent = '';
+  $('vFlags').textContent = ''; $('moments').innerHTML = '';
   setPlayerEnabled(false);
 }
 
@@ -448,8 +517,11 @@ function showModel() {
   const m = state.model;
   fillTokenCard(m.meta);
   const st = m.stats;
-  $('sMcap').textContent = m.supply ? fmtUsd(st.lastMcap) : fmtUsd(m.last, true);
-  $('sAth').textContent = m.supply ? fmtUsd(st.athMcap) : fmtUsd(m.ath, true);
+  money($('sMcap'), m.supply ? fmtUsd(st.lastMcap) : fmtUsd(m.last, true));
+  $('sAth').textContent = (m.supply ? fmtUsd(st.athMcap) : fmtUsd(m.ath, true)) + ` · ${fmtMult(st.athMult)}`;
+  const chg = (st.finalMult - 1) * 100;
+  setDir($('tokDir'), chg);
+  wash($('tokPane'), Math.max(-100, Math.min(100, chg)), '60% 22%');
   $('sVol').textContent = fmtUsd(st.volumeUsd);
   $('sTrades').textContent = st.trades.toLocaleString();
   $('sWallets').textContent = st.wallets.toLocaleString();
@@ -457,10 +529,9 @@ function showModel() {
 
   const vb = $('vBadge');
   vb.textContent = m.verdict;
-  vb.className = 'vc-badge ' + m.verdict.split(' ')[0].toLowerCase();
+  vb.className = 'v-word ' + m.verdict.split(' ')[0].toLowerCase();
   $('vRisk').style.width = m.risk + '%';
-  $('vRisk').style.backgroundPosition = `${-m.risk * 2}px 0`;
-  $('vRiskTxt').textContent = `Risk ${m.risk}/100`;
+  $('vRiskTxt').textContent = `Risk ${m.risk} / 100`;
   const fl = $('vFlags');
   fl.textContent = '';
   const items = m.flags.length ? m.flags : [{ severity: 'ok', detail: 'No major red flags in this window' }];
@@ -476,12 +547,12 @@ function showModel() {
   for (const c of renderer.captions) {
     const li = document.createElement('li');
     li.dataset.t = c.start;
-    li.innerHTML = `<time>${fmtClip(c.start)}</time><div><span class="k k-${c.kind}">${labelFor(c.kind)}</span></div>`;
+    li.className = 'e-' + c.kind;
+    li.innerHTML = `<time>${fmtClip(c.start)}</time><div><span class="k">${labelFor(c.kind)}</span></div>`;
     li.lastChild.appendChild(document.createTextNode(c.text));
     list.appendChild(li);
   }
-  if (!renderer.captions.length) list.innerHTML = '<li class="empty">A quiet window: no standout moments.</li>';
-  $('momCount').textContent = renderer.captions.length ? `${renderer.captions.length} in this clip` : '';
+  if (!renderer.captions.length) list.innerHTML = '<li class="empty">A quiet window. Nothing stood out.</li>';
 
   const u = m.userStats;
   $('youStats').hidden = !u;
@@ -490,7 +561,7 @@ function showModel() {
     $('yOut').textContent = fmtUsd(u.sellUsd);
     $('yHeld').textContent = fmtUsd(u.heldUsd);
     $('yPnl').textContent = (u.pnlUsd >= 0 ? '+' : '') + fmtUsd(u.pnlUsd);
-    $('yPnl').className = u.pnlUsd >= 0 ? 'up' : 'down';
+    $('yPnl').className = u.pnlUsd >= 0 ? 'up-t' : 'down-t';
     $('youHint').textContent = 'Your entries and exits are drawn on the clip in blue.';
   } else {
     $('youHint').textContent = $('wallet').value.trim()
@@ -503,7 +574,7 @@ function showModel() {
   renderer.draw(state.c, { snap: true });
 }
 
-const labelFor = (k) => ({ snipers: 'Snipers', ath: 'All-time high', dump: 'Dump', exit: 'Exit', crash: 'Crash', lp_remove: 'Liquidity pulled', lp_add: 'Liquidity added', cluster: 'Bundle', you: 'You' }[k] || k);
+const labelFor = (k) => ({ snipers: 'Opening block', ath: 'All-time high', dump: 'Big sell', exit: 'Early wallet out', crash: 'Crash', lp_remove: 'Liquidity pulled', lp_add: 'Liquidity added', cluster: 'Same-block buyers', you: 'Your trade' }[k] || k);
 
 function setPlayerEnabled(on) {
   for (const id of ['play', 'scrub', 'shareBtn', 'saveBtn', 'liveBtn', 'jsonBtn']) $(id).disabled = !on;
@@ -565,7 +636,7 @@ onSeg('fmtSeg', 'f', (f) => {
   updateUrl();
 });
 onSeg('winSeg', 'w', (w) => { state.win = w; updateUrl(); if (state.source) openReplay(state.source.meta.address, { push: false }); });
-onSeg('depthSeg', 'd', (d) => { state.depth = +d; if (state.source) openReplay(state.source.meta.address, { push: false }); });
+$('depthSel').onchange = () => { state.depth = +$('depthSel').value; if (state.source) openReplay(state.source.meta.address, { push: false }); };
 
 function updateUrl() {
   if (!state.source) return;
@@ -597,7 +668,7 @@ $('jsonBtn').onclick = async () => {
 function setWallet(pk) {
   $('wallet').value = pk || '';
   $('walletBtn').classList.toggle('on', !!pk);
-  $('walletLabel').textContent = pk ? shortAddr(pk, 4) : 'Connect wallet';
+  $('walletLabel').textContent = pk ? shortAddr(pk, 4) : 'Connect';
   if (state.source && !state.stopLive) { buildModel(); showModel(); updateUrl(); }
 }
 
@@ -658,12 +729,11 @@ function startLive() {
   state.liveTimer = setInterval(() => { try { buildModel({ live: true }); showStatsOnly(); } catch { /* */ } }, 1500);
   buildModel({ live: true });
   $('liveBtn').classList.add('on');
-  $('liveBtn').lastChild.textContent = 'Live';
 }
 
 function showStatsOnly() {
   const m = state.model, st = m.stats;
-  $('sMcap').textContent = m.supply ? fmtUsd(st.lastMcap) : fmtUsd(m.last, true);
+  money($('sMcap'), m.supply ? fmtUsd(st.lastMcap) : fmtUsd(m.last, true));
   $('sVol').textContent = fmtUsd(st.volumeUsd);
   $('sTrades').textContent = st.trades.toLocaleString();
   $('sWallets').textContent = st.wallets.toLocaleString();
@@ -709,6 +779,7 @@ function openSheet(tab) {
   if (!state.model) return;
   pause();
   $('caption').value = captionText();
+  $('sheetTitle').textContent = `$${(state.model.meta.symbol || '').toUpperCase()} · ${state.model.verdict.toLowerCase()}`;
   $('preview').className = 'preview ' + state.format;
   sheet.showModal();
   sheetTab = tab;
@@ -761,10 +832,10 @@ function startRecording() {
   setShareEnabled(false);
   $('recBadge').hidden = false;
   $('recBadge').className = 'rec-badge';
-  $('recTxt').textContent = 'Rendering your clip…';
+  $('recTxt').textContent = 'Rendering';
   $('recProg').hidden = false;
   $('recBar').style.width = '0';
-  $('recHint').textContent = 'Rendering in real time. Keep this tab open, it takes about 30 seconds. Image is ready now.';
+  $('recHint').textContent = 'The clip renders in real time, about 30 seconds. Keep this tab open. The image is ready now.';
 
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
     $('recTxt').textContent = 'Video not supported in this browser';
@@ -801,7 +872,7 @@ function startRecording() {
     const c = (performance.now() - t0) / 1000;
     r.draw(Math.min(c, CLIP.total));
     $('recBar').style.width = Math.min(100, (c / CLIP.total) * 100) + '%';
-    $('recTxt').textContent = `Rendering your clip… ${Math.min(99, Math.floor((c / CLIP.total) * 100))}%`;
+    $('recTxt').textContent = `Rendering ${Math.min(99, Math.floor((c / CLIP.total) * 100))}%`;
     if (c >= CLIP.total + 0.25) { recorder.stop(); return; }
     job.raf = requestAnimationFrame(step);
   };
