@@ -30,6 +30,36 @@ const state = {
 
 // ================================================================ small helpers
 
+// Coin names are never cut: shrink the text until it fits its box (wrap only as a last resort).
+function fitText(el, min = 12) {
+  el.style.fontSize = '';
+  el.classList.remove('fit-wrap');
+  if (!el.isConnected || el.clientWidth === 0) return;
+  let size = parseFloat(getComputedStyle(el).fontSize);
+  while (el.scrollWidth > el.clientWidth + 1 && size > min) {
+    size -= 1;
+    el.style.fontSize = size + 'px';
+  }
+  if (el.scrollWidth > el.clientWidth + 1) el.classList.add('fit-wrap');
+}
+// Pane titles: shrink first; if the name still doesn't fit, move the caption below it.
+function fitTitle(el) {
+  const head = el.closest('.pane-h');
+  head?.classList.remove('stack');
+  fitText(el, 24);
+  if (head && el.classList.contains('fit-wrap')) { head.classList.add('stack'); fitText(el, 18); }
+}
+function setTitle(el, text) {
+  el.textContent = text;
+  requestAnimationFrame(() => fitTitle(el));
+}
+function fitAll() {
+  for (const el of document.querySelectorAll('.r .nm b')) fitText(el, 12);
+  for (const id of ['fSym', 'tSym']) fitTitle($(id));
+}
+let fitTimer;
+window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitAll, 120); });
+
 function toast(msg, kind = '') {
   const t = document.createElement('div');
   t.className = 'toast ' + kind;
@@ -296,6 +326,7 @@ function renderRows(box, list, big) {
     el.onclick = () => openFromBoard(r, big);
     box.appendChild(el);
   }
+  requestAnimationFrame(() => { for (const b of box.querySelectorAll('.nm b')) fitText(b, 12); });
 }
 
 function openFromBoard(r, trending) {
@@ -307,7 +338,7 @@ function openFromBoard(r, trending) {
 async function renderFeatured(r) {
   if (!r) return;
   const tf = board.tf, c = r.chg[tf];
-  $('fSym').textContent = r.sym;
+  setTitle($('fSym'), r.sym);
   $('fName').textContent = r.name;
   setDir($('fDir'), c);
   money($('fPrice'), fmtUsd(r.mcap));
@@ -383,7 +414,7 @@ function windowRange(key, launchAt) {
 }
 
 function fillTokenCard(meta) {
-  $('tSym').textContent = '$' + (meta.symbol || '').toUpperCase();
+  setTitle($('tSym'), '$' + (meta.symbol || '').toUpperCase());
   $('tName').textContent = meta.name || '';
   const bits = ['Solana'];
   if (meta.dex) bits.push(meta.dex.replace(/[-_]/g, ' '));
@@ -560,7 +591,7 @@ async function openReplay(ca, { push = true } = {}) {
 }
 
 function resetPanels() {
-  $('tSym').textContent = '—'; $('tName').textContent = 'Loading'; $('tSub').textContent = 'Solana'; $('tCaText').textContent = '—';
+  setTitle($('tSym'), '—'); $('tName').textContent = 'Loading'; $('tSub').textContent = 'Solana'; $('tCaText').textContent = '—';
   for (const k of ['sAth', 'sVol', 'sTrades', 'sWallets', 'sHold', 'sPool']) $(k).textContent = '—';
   money($('sMcap'), '—');
   setDir($('tokDir'), 0);

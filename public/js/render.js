@@ -178,7 +178,13 @@ export class Renderer {
     ctx.fillStyle = '#fff';
     ctx.font = `400 ${62 * s}px ${FONT}`;
     ctx.textAlign = 'left';
-    const sym = '$' + (m.meta.symbol || '???').toUpperCase().slice(0, 12);
+    const sym = '$' + (m.meta.symbol || '???').toUpperCase();
+    // full symbol: shrink to fit the space left of the price
+    const hp = m.priceAtU(u, m.idxAtU(u));
+    ctx.font = `300 ${66 * s}px ${FONT}`;
+    const pw = ctx.measureText(fmtUsd(m.supply ? m.mcap(hp) : hp, !m.supply)).width;
+    const room = R.x + R.w - pad - pw - 28 * s - tx;
+    ctx.font = `400 ${fitFont(ctx, sym, room, 62 * s, 16 * s, FONT, 400)}px ${FONT}`;
     ctx.fillText(sym, tx, R.y + 82 * s);
     ctx.font = `500 ${21 * s}px ${MONO}`;
     ctx.fillStyle = '#8a8a8a';

@@ -90,8 +90,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .pane::before { content: ""; position: absolute; inset: -40px; pointer-events: none; z-index: 0; background: var(--wash, none); filter: blur(30px); }
 .pane > * { position: relative; z-index: 1; }
 .pane-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 26px 24px 22px 28px; }
-.pane-h h2 { margin: 0; font-size: 38px; font-weight: 400; letter-spacing: -.02em; line-height: 1; display: flex; align-items: center; gap: 12px; white-space: nowrap; min-width: 0; }
-.pane-h h2 > span { overflow: hidden; text-overflow: ellipsis; }
+.pane-h h2 { margin: 0; font-size: 38px; font-weight: 400; letter-spacing: -.02em; line-height: 1.05; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.pane-h h2 > span, .r .nm b { white-space: nowrap; overflow: hidden; min-width: 0; }
+.pane-h.stack { flex-direction: column; gap: 8px; }
+.pane-h.stack h2 { width: 100%; }
+.pane-h.stack .cap { text-align: left; }
+.fit-wrap { white-space: normal !important; overflow-wrap: anywhere; }
 .cap { margin: 0; font-size: 14px; color: #3a3a3a; text-align: right; line-height: 1.2; }
 .tok-price .cap, .you .cap, .sheet .cap, .v-head .cap { text-align: left; }
 
@@ -139,7 +143,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .r.down::before { background: var(--red); }
 .r:hover { background: rgba(0, 0, 0, .025); }
 .r .nm { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 21px; line-height: 1.2; }
-.r .nm b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r .nm b { font-weight: 400; }
 .r .ic { width: 22px; height: 22px; border-radius: 50%; flex: none; object-fit: cover; background: var(--paper-2); display: inline-grid; place-items: center; font-size: 9px; font-weight: 700; color: var(--grey-2); border: 1px solid var(--rule); }
 .r .sub { grid-column: 1; grid-row: 2; display: flex; gap: 16px; font-size: 12.5px; color: var(--grey-2); padding: 6px 0 0 34px; white-space: nowrap; overflow: hidden; }
 .r .pill { grid-column: 2; grid-row: 1; justify-self: start; margin-top: 3px; }
